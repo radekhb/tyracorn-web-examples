@@ -1381,6 +1381,23 @@ class Dut {
         return Collections.unmodifiableList(res);
     }
 
+    /**
+     * Creates immutable list from the given list without the element on the specified index.
+     *
+     * @param {ArrayList} items items
+     * @param {Number }idx index to remove, integer
+     * @return {ArrayList} created list
+     */
+    static immutableListMinusItemAt(items, idx) {
+        const res = new ArrayList();
+        for (let i = 0; i < items.size(); ++i) {
+            if (i !== idx) {
+                res.add(items.get(i));
+            }
+        }
+        return Collections.unmodifiableList(res);
+    }
+
     static immutableListPlusItems(collection, plusItems) {
         let res = new ArrayList();
         res.addAll(collection);
@@ -7749,8 +7766,8 @@ class WebAudioPlayback {
      * 0 - prepared
      * 1 - started, but waiting for loading
      * 2 - started
-     * 3 - stopped
-     * 4 - closed
+     * 3 - closed (not usable, but resources might be still wired up)
+     * 4 - finalized (resources are released)
      * 
      * @type Number
      */
@@ -7999,6 +8016,17 @@ class WebAudioPlayback {
             return true;
         }
         return false;
+    }
+
+    /**
+     * Returns whether this playback is closed.
+     * If this playback is closed, then it cannot be used anymore.
+     * Closed playback might be released from the hardware memory, like audio sources, by framework at any timne.
+     *
+     * @return {Boolean} whether this playback is finished
+     */
+    isClosed() {
+        return this.state > 2;
     }
 
     /**
