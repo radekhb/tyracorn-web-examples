@@ -237,4 +237,51 @@ a.logo:hover {
         width: 100%;
         height: 100%;
     }
-} 
+}
+
+/*
+ * Installed app on a phone/tablet (touch-only device running as an installed
+ * PWA in fullscreen or standalone mode): the canvas takes the whole screen,
+ * header (incl. fullscreen button) and footer are hidden.
+ * In any other case (desktop, or phone in a normal browser tab) the page
+ * stays exactly as it is.
+ */
+@media (display-mode: fullscreen) and (pointer: coarse) and (hover: none), (display-mode: standalone) and (pointer: coarse) and (hover: none) {
+    html, body {
+        width: 100%;
+        height: 100%;
+        background: var(--bg-primary);
+    }
+
+    .header,
+    .footer,
+    #fullscreenBtn {
+        display: none !important;
+    }
+
+    .app-container {
+        height: 100%;
+    }
+
+    .main-content {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        height: 100dvh;
+    }
+
+    .canvas-container {
+        width: 100%;
+        height: 100%;
+    }
+
+    #glCanvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        border: none;
+        border-radius: 0;
+        box-shadow: none;
+    }
+}

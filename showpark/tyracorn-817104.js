@@ -7,9 +7,9 @@ let tyracornApp;
 let drivers;
 let appLoadingFutures;  // List<Future<?>>
 let time = 0.0;
-const basePath = "/tyracorn-web-examples/rigid-body-app-06";
-const assetsDirName = "/assets-4748d7";
-const localStoragePrefix = "app.";
+const basePath = "/tyracorn-web-examples/showpark";
+const assetsDirName = "/assets-5e2e40";
+const localStoragePrefix = "showpark.";
 let mouseDown = false;
 let mouseLastDragX = 0;
 let mouseLastDragY = 0;
@@ -4961,6 +4961,50 @@ class WebglUtils {
 
         return shader;
     }
+
+    /**
+     * Uploads bone matrices of the pose into the bone data texture and binds it to the given texture unit.
+     * Each bone occupies one row of the texture, each texel is one matrix column.
+     * After this call the active texture unit is the given one.
+     *
+     * @param {WebGLTexture} boneTexture bone texture
+     * @param {Number} textureUnit texture unit (0 based, gl.TEXTURE0 is added internally)
+     * @param {ArmaturePose} pose armature pose
+     * @param {Float32Array} buf buffer for the data, must have length at least WebglGraphicsDriver.MAX_BONES * 16
+     */
+    static uploadBoneTexture(boneTexture, textureUnit, pose, buf) {
+        const numBones = pose.getNumNodes();
+        if (numBones > WebglGraphicsDriver.MAX_BONES) {
+            throw new Error("maximum number of bones has been exceeded: " + numBones + " > " + WebglGraphicsDriver.MAX_BONES);
+        }
+        gl.activeTexture(gl.TEXTURE0 + textureUnit);
+        gl.bindTexture(gl.TEXTURE_2D, boneTexture);
+        if (numBones === 0) {
+            return;
+        }
+        for (let i = 0; i < numBones; ++i) {
+            const m = pose.getNode(i).getBoneTransform();
+            const o = i * 16;
+            // column major
+            buf[o] = m.m00();
+            buf[o + 1] = m.m10();
+            buf[o + 2] = m.m20();
+            buf[o + 3] = m.m30();
+            buf[o + 4] = m.m01();
+            buf[o + 5] = m.m11();
+            buf[o + 6] = m.m21();
+            buf[o + 7] = m.m31();
+            buf[o + 8] = m.m02();
+            buf[o + 9] = m.m12();
+            buf[o + 10] = m.m22();
+            buf[o + 11] = m.m32();
+            buf[o + 12] = m.m03();
+            buf[o + 13] = m.m13();
+            buf[o + 14] = m.m23();
+            buf[o + 15] = m.m33();
+        }
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, numBones, gl.RGBA, gl.FLOAT, buf, 0);
+    }
 }
 /**
  * WebGL Color Renderer - JavaScript version of JoglColorRenderer
@@ -5186,6 +5230,11 @@ class WebglSceneRenderer {
      * This has to be synchronized with relevant shader program.
      */
     static MAX_SPOT_LIGHTS = 10;
+    /**
+     * Texture unit for the bone data texture.
+     * This has to be synchronized with relevant shader program.
+     */
+    static BONE_TEXTURE_OFFSET = 8;
 
     /**
      * Camera position.
@@ -5231,6 +5280,8 @@ class WebglSceneRenderer {
         this.refProvider = null;
         this.shader = null;
         this.defaultTexture = null;
+        this.boneTexture = null;
+        this.boneBuf = new Float32Array(WebglGraphicsDriver.MAX_BONES * 16);
         this.camera = null;
         this.rgbaBuf = [];
     }
@@ -5243,6 +5294,7 @@ class WebglSceneRenderer {
         Guard.notNull(this.refProvider, "refProvider cannot be null");
         Guard.notNull(this.shader, "shader shader cannot be null");
         Guard.notNull(this.defaultTexture, "defaultTexture shader cannot be null");
+        Guard.notNull(this.boneTexture, "boneTexture cannot be null");
     }
 
     /**
@@ -5299,6 +5351,10 @@ class WebglSceneRenderer {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
         this.shader.setUniformInt("shadowTexture3", 7);
+
+        gl.activeTexture(gl.TEXTURE0 + WebglSceneRenderer.BONE_TEXTURE_OFFSET);
+        gl.bindTexture(gl.TEXTURE_2D, this.boneTexture);
+        this.shader.setUniformInt("boneTexture", WebglSceneRenderer.BONE_TEXTURE_OFFSET);
     }
 
     /**
@@ -5640,9 +5696,7 @@ class WebglSceneRenderer {
             const frRef2 = m.getFrames().get(interpolation.endIdx());
             this.shader.setUniformFloat("t", interpolation.t());
             this.shader.setUniformInt("bonesEnabled", 1);
-            for (let i = 0; i < pose.getNumNodes(); ++i) {
-                this.shader.setUniformMat44("boneMats[" + i + "]", pose.getNode(i).getBoneTransform());
-            }
+            WebglUtils.uploadBoneTexture(this.boneTexture, WebglSceneRenderer.BONE_TEXTURE_OFFSET, pose, this.boneBuf);
             const vByteSize = frRef1.getVertexByteSize();
 
             gl.bindVertexArray(m.getVao());
@@ -5709,14 +5763,16 @@ class WebglSceneRenderer {
      * @param {GlRefProvider} refProvider provider for gl references
      * @param {WebglShader} shader shader
      * @param {WebglTextureRef} defaultTexture default texture
+     * @param {WebGLTexture} boneTexture bone data texture
      * @returns {WebglSceneRenderer} created object
      */
-    static create(assetBank, refProvider, shader, defaultTexture) {
+    static create(assetBank, refProvider, shader, defaultTexture, boneTexture) {
         const res = new WebglSceneRenderer();
         res.assetBank = assetBank;
         res.refProvider = refProvider;
         res.shader = shader;
         res.defaultTexture = defaultTexture;
+        res.boneTexture = boneTexture;
         res.guardInvariants();
         res.init();
         return res;
@@ -5738,6 +5794,11 @@ class WebglShadowMapRenderer {
      * This has to be synchronized with relevant shader program.
      */
     static MAX_ALPHA_TEXTURES = 1;
+    /**
+     * Texture unit for the bone data texture.
+     * This has to be synchronized with relevant shader program.
+     */
+    static BONE_TEXTURE_OFFSET = 8;
 
     /**
      * Asset bank.
@@ -5749,6 +5810,8 @@ class WebglShadowMapRenderer {
     constructor() {
         this.refProvider = null;
         this.shader = null;
+        this.boneTexture = null;
+        this.boneBuf = new Float32Array(WebglGraphicsDriver.MAX_BONES * 16);
     }
 
     /**
@@ -5763,6 +5826,9 @@ class WebglShadowMapRenderer {
         }
         if (!this.shader) {
             throw new Error("shader cannot be null");
+        }
+        if (!this.boneTexture) {
+            throw new Error("boneTexture cannot be null");
         }
     }
 
@@ -5787,6 +5853,7 @@ class WebglShadowMapRenderer {
             gl.clear(gl.DEPTH_BUFFER_BIT);
             this.shader.use();
             this.shader.setUniformMat44("lightMat", light.getShadowMap().getLightMat());
+            this.shader.setUniformInt("boneTexture", WebglShadowMapRenderer.BONE_TEXTURE_OFFSET);
         } else if (light.isDirectionalShadowMap()) {
             const sbuf = this.refProvider.getShadowBufferRef(light.getShadowMap().getShadowBuffer());
             gl.viewport(0, 0, sbuf.getWidth(), sbuf.getHeight());
@@ -5795,6 +5862,7 @@ class WebglShadowMapRenderer {
             gl.clear(gl.DEPTH_BUFFER_BIT);
             this.shader.use();
             this.shader.setUniformMat44("lightMat", light.getShadowMap().getLightMat());
+            this.shader.setUniformInt("boneTexture", WebglShadowMapRenderer.BONE_TEXTURE_OFFSET);
         } else {
             throw "unsupported shadow light class: " + environment.getLight();
         }
@@ -5954,9 +6022,7 @@ class WebglShadowMapRenderer {
             const frRef2 = m.getFrames().get(interpolation.endIdx());
             this.shader.setUniformFloat("t", interpolation.t());
             this.shader.setUniformInt("bonesEnabled", 1);
-            for (let i = 0; i < pose.getNumNodes(); ++i) {
-                this.shader.setUniformMat44("boneMats[" + i + "]", pose.getNode(i).getBoneTransform());
-            }
+            WebglUtils.uploadBoneTexture(this.boneTexture, WebglShadowMapRenderer.BONE_TEXTURE_OFFSET, pose, this.boneBuf);
             const vByteSize = frRef1.getVertexByteSize();
 
             gl.bindVertexArray(m.getVao());
@@ -5992,13 +6058,15 @@ class WebglShadowMapRenderer {
      * @param {AssetBank} assetBank asset bank
      * @param {GlRefProvider} refProvider provider for gl references
      * @param {WebglShader} shader shader
+     * @param {WebGLTexture} boneTexture bone data texture
      * @returns {WebglShadowMapRenderer} created object
      */
-    static create(assetBank, refProvider, shader) {
+    static create(assetBank, refProvider, shader, boneTexture) {
         const res = new WebglShadowMapRenderer();
         res.assetBank = assetBank;
         res.refProvider = refProvider;
         res.shader = shader;
+        res.boneTexture = boneTexture;
         res.guardInvariants();
         return res;
     }
@@ -6485,6 +6553,12 @@ class WebglUiRenderer {
  * Assumes WebGL context 'gl' is available globally.
  */
 class WebglGraphicsDriver {
+    /**
+     * Maximum number of bones which can be stored in the bone data texture.
+     * Bone texture has 4 columns (1 texel = 1 matrix column) and MAX_BONES rows.
+     */
+    static MAX_BONES = 256;
+
     assetBank = null;
     screenViewport = null;
     shaders = [];
@@ -6498,6 +6572,7 @@ class WebglGraphicsDriver {
     spriteRectMesh = null;
     primitivesMesh = null;
     defaultTexture = null;
+    boneTexture = null;
 
     constructor() {
     }
@@ -6525,7 +6600,7 @@ class WebglGraphicsDriver {
                                 Vertex.floatValues(1, -1, 0, 1, 0),
                                 Vertex.floatValues(1, 1, 0, 1, 1),
                                 Vertex.floatValues(-1, 1, 0, 0, 1))),
-                Dut.list(Face.triangle(0, 1, 2), Face.triangle(0, 2, 3))).toMesh();
+                Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3))).toMesh();
         this.debugRectMesh = this.pushMeshToGraphicCard(dbgPlane);
 
         // Create sprite plane mesh
@@ -6537,7 +6612,7 @@ class WebglGraphicsDriver {
                                 Vertex.floatValues(0.5, -0.5, 0, 1, 0),
                                 Vertex.floatValues(0.5, 0.5, 0, 1, 1),
                                 Vertex.floatValues(-0.5, 0.5, 0, 0, 1))),
-                Dut.list(Face.triangle(0, 1, 2), Face.triangle(0, 2, 3))).toMesh();
+                Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3))).toMesh();
         this.spriteRectMesh = this.pushMeshToGraphicCard(spritePlane);
 
         // Create primitive mesh
@@ -6549,12 +6624,15 @@ class WebglGraphicsDriver {
                                 Vertex.floatValues(0, 0, 0, 0, 0, 0, 1),
                                 Vertex.floatValues(0, 0, 0, 0, 0, 0, 1))
                         ),
-                Dut.list(Face.create(0, 1, 2))).toMesh();
+                Dut.list(UnpackedMeshFace.triangle(0, 1, 2))).toMesh();
         this.primitivesMesh = this.pushMeshToGraphicCard(primitive);
 
         // Create default texture
         const tex = Texture.rgbFloatConstant(1, 1, Rgb.BLACK);
         this.defaultTexture = this.pushTextureToGraphicCard(tex, false);
+
+        // Create bone data texture
+        this.boneTexture = this.createBoneTexture();
 
         // Load shaders
         const colorShaderVertexSource = `#version 300 es
@@ -6608,7 +6686,6 @@ class WebglGraphicsDriver {
             #define MAX_POINT_LIGHTS 6
             #define MAX_SPOT_LIGHTS 3
             #define MAX_SHADOW_MAPS 3
-            #define MAX_BONES 55
 
             struct ShadowMap {
                 mat4 lightMat;
@@ -6634,10 +6711,19 @@ class WebglGraphicsDriver {
             uniform mat4 projMat;
             uniform mat3 normalMat;
             uniform int bonesEnabled;
-            uniform mat4 boneMats[MAX_BONES];
+            uniform highp sampler2D boneTexture;
             uniform vec3 viewPos;
             uniform int numShadowMaps;
             uniform ShadowMap shadowMaps[MAX_SHADOW_MAPS];
+
+            // Reads bone matrix from the data texture. Each row is one bone, each texel is one matrix column.
+            highp mat4 getBoneMat(int boneId) {
+                return mat4(
+                    texelFetch(boneTexture, ivec2(0, boneId), 0),
+                    texelFetch(boneTexture, ivec2(1, boneId), 0),
+                    texelFetch(boneTexture, ivec2(2, boneId), 0),
+                    texelFetch(boneTexture, ivec2(3, boneId), 0));
+            }
 
             void main(void) {
                 vec3 position = (1.0 - t) * position1 + t * position2;
@@ -6646,34 +6732,15 @@ class WebglGraphicsDriver {
                     vec3 newPos = vec3(0.0f);
                     vec3 newNorm = vec3(0.0f);
 
-                    int boneId0 = int(boneIds[0]);
-                    int boneId1 = int(boneIds[1]);
-                    int boneId2 = int(boneIds[2]);
-                    int boneId3 = int(boneIds[3]);
-
-                    if (boneId0 != -1) {
-                        vec4 bpos = boneMats[boneId0] * vec4(position, 1.0f);
-                        newPos += bpos.xyz / bpos.w * boneWeights[0];
-                        vec3 bnorm = mat3(boneMats[boneId0]) * normal;
-                        newNorm += bnorm * boneWeights[0];
-                    }
-                    if (boneId1 != -1) {
-                        vec4 bpos = boneMats[boneId1] * vec4(position,1.0f);
-                        newPos += bpos.xyz / bpos.w * boneWeights[1];
-                        vec3 bnorm = mat3(boneMats[boneId1]) * normal;
-                        newNorm += bnorm * boneWeights[1];
-                    }
-                    if (boneId2 != -1) {
-                        vec4 bpos = boneMats[boneId2] * vec4(position,1.0f);
-                        newPos += bpos.xyz / bpos.w * boneWeights[2];
-                        vec3 bnorm = mat3(boneMats[boneId2]) * normal;
-                        newNorm += bnorm * boneWeights[2];
-                    }
-                    if (boneId3 != -1) {
-                        vec4 bpos = boneMats[boneId3] * vec4(position,1.0f);
-                        newPos += bpos.xyz / bpos.w * boneWeights[3];
-                        vec3 bnorm = mat3(boneMats[boneId3]) * normal;
-                        newNorm += bnorm * boneWeights[3];
+                    for (int i = 0; i < 4; ++i) {
+                        int boneId = int(boneIds[i]);
+                        if (boneId != -1) {
+                            highp mat4 boneMat = getBoneMat(boneId);
+                            vec4 bpos = boneMat * vec4(position, 1.0f);
+                            newPos += bpos.xyz / bpos.w * boneWeights[i];
+                            vec3 bnorm = mat3(boneMat) * normal;
+                            newNorm += bnorm * boneWeights[i];
+                        }
                     }
 
                     position = newPos;
@@ -7100,8 +7167,6 @@ class WebglGraphicsDriver {
 
             precision mediump float;
 
-            #define MAX_BONES 55
-
             layout (location=0) in vec3 position1;
             layout (location=1) in vec3 position2;
             layout (location=2) in vec2 texCoord;
@@ -7114,33 +7179,28 @@ class WebglGraphicsDriver {
             uniform mat4 modelMat;
             uniform mat4 lightMat;
             uniform int bonesEnabled;
-            uniform mat4 boneMats[MAX_BONES];
+            uniform highp sampler2D boneTexture;
+
+            // Reads bone matrix from the data texture. Each row is one bone, each texel is one matrix column.
+            highp mat4 getBoneMat(int boneId) {
+                return mat4(
+                    texelFetch(boneTexture, ivec2(0, boneId), 0),
+                    texelFetch(boneTexture, ivec2(1, boneId), 0),
+                    texelFetch(boneTexture, ivec2(2, boneId), 0),
+                    texelFetch(boneTexture, ivec2(3, boneId), 0));
+            }
 
             void main(void) {
                 vec3 position = (1.0 - t) * position1 + t * position2;
                 if (bonesEnabled == 1) {
                     vec3 newPos = vec3(0.0f);
 
-                    int boneId0 = int(boneIds[0]);
-                    int boneId1 = int(boneIds[1]);
-                    int boneId2 = int(boneIds[2]);
-                    int boneId3 = int(boneIds[3]);
-
-                    if (boneId0 != -1) {
-                        vec4 bpos = boneMats[boneId0] * vec4(position, 1.0f);
-                        newPos += bpos.xyz / bpos.w * boneWeights[0];
-                    }
-                    if (boneId1 != -1) {
-                        vec4 bpos = boneMats[boneId1] * vec4(position,1.0f);
-                        newPos += bpos.xyz / bpos.w * boneWeights[1];
-                    }
-                    if (boneId2 != -1) {
-                        vec4 bpos = boneMats[boneId2] * vec4(position,1.0f);
-                        newPos += bpos.xyz / bpos.w * boneWeights[2];
-                    }
-                    if (boneId3 != -1) {
-                        vec4 bpos = boneMats[boneId3] * vec4(position,1.0f);
-                        newPos += bpos.xyz / bpos.w * boneWeights[3];
+                    for (int i = 0; i < 4; ++i) {
+                        int boneId = int(boneIds[i]);
+                        if (boneId != -1) {
+                            vec4 bpos = getBoneMat(boneId) * vec4(position, 1.0f);
+                            newPos += bpos.xyz / bpos.w * boneWeights[i];
+                        }
                     }
 
                     position = newPos;
@@ -7237,8 +7297,8 @@ class WebglGraphicsDriver {
         // Register renderers and shaders
         this.shaders.push(colorShader, sceneShader, shadowMapShader, spriteShader);
         this.renderers.put("ColorRenderer", WebglColorRenderer.create(this, colorShader));
-        this.renderers.put("SceneRenderer", WebglSceneRenderer.create(this.assetBank, this, sceneShader, this.defaultTexture));
-        this.renderers.put("ShadowMapRenderer", WebglShadowMapRenderer.create(this.assetBank, this, shadowMapShader));
+        this.renderers.put("SceneRenderer", WebglSceneRenderer.create(this.assetBank, this, sceneShader, this.defaultTexture, this.boneTexture));
+        this.renderers.put("ShadowMapRenderer", WebglShadowMapRenderer.create(this.assetBank, this, shadowMapShader, this.boneTexture));
         this.renderers.put("UiRenderer", WebglUiRenderer.create(this.assetBank, this, this.spriteRectMesh, spriteShader, this.primitivesMesh, colorShader));
     }
 
@@ -7553,6 +7613,27 @@ class WebglGraphicsDriver {
     }
 
     /**
+     * Creates data texture for the bone matrices.
+     * Texture has RGBA32F format, width 4 and height MAX_BONES.
+     * Each row is a single bone matrix, each texel is one matrix column.
+     * Data are uploaded by renderers before drawing rigged meshes.
+     *
+     * @returns {WebGLTexture} texture
+     */
+    createBoneTexture() {
+        const ptr = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, ptr);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 4, WebglGraphicsDriver.MAX_BONES, 0, gl.RGBA, gl.FLOAT, null);
+        // float textures are not filterable, data are read by texelFetch
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        return ptr;
+    }
+
+    /**
      * Creates shadow buffer.
      * 
      * @param {ShadowBufferId} id identifier
@@ -7663,6 +7744,10 @@ class WebglGraphicsDriver {
         this.primitivesMesh = null;
         this.disposeTextureFromGraphicCard(this.defaultTexture);
         this.defaultTexture = null;
+        if (this.boneTexture !== null) {
+            gl.deleteTexture(this.boneTexture);
+            this.boneTexture = null;
+        }
 
         // Dispose all textures
         for (const [id, texture] of this.textures) {
@@ -13723,64 +13808,6 @@ class Vertex {
 
 }
 classRegistry.Vertex = Vertex;
-class Face {
-  indices;
-  constructor() {
-  }
-
-  getClass() {
-    return "Face";
-  }
-
-  guardInvariants() {
-  }
-
-  getNumIndices() {
-    return this.indices.size();
-  }
-
-  getIndex(idx) {
-    return this.indices.get(idx);
-  }
-
-  getIndices() {
-    return this.indices;
-  }
-
-  hashCode() {
-    return Reflections.hashCode(this);
-  }
-
-  equals(obj) {
-    return Reflections.equals(this, obj);
-  }
-
-  toString() {
-  }
-
-  static triangle(i1, i2, i3) {
-    let res = new Face();
-    res.indices = Dut.immutableList(i1, i2, i3);
-    res.guardInvariants();
-    return res;
-  }
-
-  static create(...idxs) {
-    if (Array.isArray(idxs)&&idxs.length===1&&Array.isArray(idxs[0])) {
-      idxs = idxs[0];
-    }
-    let res = new Face();
-    let ilist = new ArrayList(idxs.length);
-    for (let x of idxs) {
-      ilist.add(x);
-    }
-    res.indices = Dut.copyImmutableList(ilist);
-    res.guardInvariants();
-    return res;
-  }
-
-}
-classRegistry.Face = Face;
 class MaterialId extends RefId {
   static TYPE = RefIdType.of("MATERIAL_ID");
   mId;
@@ -14293,7 +14320,7 @@ class Mesh {
     }
     let faces = new ArrayList();
     for (let i = 0; i<this.facesBlock.size(); i=i+12) {
-      faces.add(Face.triangle(this.facesBlock.getInt(this.endian, i), this.facesBlock.getInt(this.endian, i+4), this.facesBlock.getInt(this.endian, i+8)));
+      faces.add(UnpackedMeshFace.triangle(this.facesBlock.getInt(this.endian, i), this.facesBlock.getInt(this.endian, i+4), this.facesBlock.getInt(this.endian, i+8)));
     }
     return UnpackedMesh.create(resFrames, faces);
   }
@@ -14391,6 +14418,64 @@ class MeshId extends RefId {
 
 }
 classRegistry.MeshId = MeshId;
+class UnpackedMeshFace {
+  indices;
+  constructor() {
+  }
+
+  getClass() {
+    return "UnpackedMeshFace";
+  }
+
+  guardInvariants() {
+  }
+
+  getNumIndices() {
+    return this.indices.size();
+  }
+
+  getIndex(idx) {
+    return this.indices.get(idx);
+  }
+
+  getIndices() {
+    return this.indices;
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
+  toString() {
+  }
+
+  static triangle(i1, i2, i3) {
+    let res = new UnpackedMeshFace();
+    res.indices = Dut.immutableList(i1, i2, i3);
+    res.guardInvariants();
+    return res;
+  }
+
+  static fromValues(...idxs) {
+    if (Array.isArray(idxs)&&idxs.length===1&&Array.isArray(idxs[0])) {
+      idxs = idxs[0];
+    }
+    let res = new UnpackedMeshFace();
+    let ilist = new ArrayList(idxs.length);
+    for (let x of idxs) {
+      ilist.add(x);
+    }
+    res.indices = Dut.copyImmutableList(ilist);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.UnpackedMeshFace = UnpackedMeshFace;
 class UnpackedMeshFrame {
   vertexAttrs;
   vertices;
@@ -14742,7 +14827,7 @@ class UnpackedMesh {
         vts.add(v3);
         f3 = vts.size()-1;
       }
-      fcs.add(Face.triangle(f1, f2, f3));
+      fcs.add(UnpackedMeshFace.triangle(f1, f2, f3));
     }
     let res = new UnpackedMesh();
     res.frames = Dut.immutableList(UnpackedMeshFrame.model(vts));
@@ -25473,7 +25558,7 @@ class TapMeshes {
           for (let j = 0; j<numIdxs; ++j) {
             idxs[j] = reader.readInt();
           }
-          faces.add(Face.create(idxs));
+          faces.add(UnpackedMeshFace.fromValues(idxs));
         }
         let unpackedMesh = UnpackedMesh.singleFrame(UnpackedMeshFrame.create(attrs, verts), faces);
         return AssetGroup.of(MeshId.of(entry.getId()), unpackedMesh.toMesh());
@@ -30111,10 +30196,10 @@ class ColliderComponent extends Component {
   poseNodeRef = null;
   shape = ColliderShape.SPHERE;
   radius = 1;
-  ex = 0.5;
-  ey = 0.5;
-  ez = 0.5;
+  size = Vec3.create(1, 1, 1);
   height = 2;
+  convexHull = null;
+  boxHull = ConvexHull.createBox(Vec3.create(1, 1, 1));
   localMat = Mat44.IDENTITY;
   transformComp;
   modelComp;
@@ -30301,7 +30386,7 @@ class ColliderComponent extends Component {
   }
 
   getSize() {
-    return Vec3.create(this.ex*2, this.ey*2, this.ez*2);
+    return this.size;
   }
 
   setSize() {
@@ -30317,9 +30402,8 @@ class ColliderComponent extends Component {
   }
 
   setSize_1_Vec3(size) {
-    this.ex = size.x()/2;
-    this.ey = size.y()/2;
-    this.ez = size.z()/2;
+    this.size = Vec3.create(FMath.max(1e-4, size.x()), FMath.max(1e-4, size.y()), FMath.max(1e-4, size.z()));
+    this.boxHull = ConvexHull.createBox(size);
     this.volume = null;
     this.localAabb = null;
     this.broadcastDomainUpdate(ActorDomain.COLLISION, false);
@@ -30336,6 +30420,18 @@ class ColliderComponent extends Component {
 
   setHeight(height) {
     this.height = height;
+    this.volume = null;
+    this.localAabb = null;
+    this.broadcastDomainUpdate(ActorDomain.COLLISION, false);
+    return this;
+  }
+
+  getConvexHull() {
+    return this.convexHull;
+  }
+
+  setConvexHull(convexHull) {
+    this.convexHull = convexHull;
     this.volume = null;
     this.localAabb = null;
     this.broadcastDomainUpdate(ActorDomain.COLLISION, false);
@@ -30371,13 +30467,31 @@ class ColliderComponent extends Component {
       return this.globalMat.mul(nx*this.radius, ny*this.radius, nz*this.radius);
     }
     else if (this.shape.equals(ColliderShape.BOX)) {
-      let x = Randoms.nextFloat(-this.ex, this.ex);
-      let y = Randoms.nextFloat(-this.ey, this.ey);
-      let z = Randoms.nextFloat(-this.ez, this.ez);
+      let x = Randoms.nextFloat(-this.size.x()/2, this.size.x()/2);
+      let y = Randoms.nextFloat(-this.size.y()/2, this.size.y()/2);
+      let z = Randoms.nextFloat(-this.size.z()/2, this.size.z()/2);
       return this.globalMat.mul(x, y, z);
     }
     else if (this.shape.equals(ColliderShape.CAPSULE)) {
       throw new Error("TODO");
+    }
+    else if (this.shape.equals(ColliderShape.CONVEX)) {
+      let x = 0;
+      let y = 0;
+      let z = 0;
+      let sum = 0;
+      for (let v of this.convexHull.getVertices()) {
+        let w = Randoms.nextFloat(0, 1);
+        x = x+v.x()*w;
+        y = y+v.y()*w;
+        z = z+v.z()*w;
+        sum = sum+w;
+      }
+      if (sum<=0) {
+        let v = this.convexHull.getVertices().get(0);
+        return this.globalMat.mul(v.x(), v.y(), v.z());
+      }
+      return this.globalMat.mul(x/sum, y/sum, z/sum);
     }
     else {
       throw new Error("unsupported shape: "+this.shape);
@@ -30425,7 +30539,8 @@ class ColliderComponent extends Component {
         let dirX = Vec3.createNormalized(this.globalMat.m00(), this.globalMat.m10(), this.globalMat.m20());
         let dirY = Vec3.createNormalized(this.globalMat.m01(), this.globalMat.m11(), this.globalMat.m21());
         let dirZ = Vec3.createNormalized(this.globalMat.m02(), this.globalMat.m12(), this.globalMat.m22());
-        this.volume = CollisionBox.create(p, dirX, dirY, dirZ, this.ex, this.ey, this.ez);
+        let rotMat = Mat33.create(dirX.x(), dirY.x(), dirZ.x(), dirX.y(), dirY.y(), dirZ.y(), dirX.z(), dirY.z(), dirZ.z());
+        this.volume = CollisionConvex.create(this.boxHull, p, rotMat);
       }
       else if (this.shape.equals(ColliderShape.CAPSULE)) {
         let z = Vec3.create(this.globalMat.m03(), this.globalMat.m13(), this.globalMat.m23());
@@ -30434,6 +30549,15 @@ class ColliderComponent extends Component {
         let p1 = z.add(dirY.scale(hh));
         let p2 = z.add(dirY.scale(-hh));
         this.volume = CollisionCapsule.create(p1, p2, this.radius);
+      }
+      else if (this.shape.equals(ColliderShape.CONVEX)) {
+        Guard.notNull(this.convexHull, "convexHull must be defined for the convex shape");
+        let p = Vec3.create(this.globalMat.m03(), this.globalMat.m13(), this.globalMat.m23());
+        let dirX = Vec3.createNormalized(this.globalMat.m00(), this.globalMat.m10(), this.globalMat.m20());
+        let dirY = Vec3.createNormalized(this.globalMat.m01(), this.globalMat.m11(), this.globalMat.m21());
+        let dirZ = Vec3.createNormalized(this.globalMat.m02(), this.globalMat.m12(), this.globalMat.m22());
+        let rotMat = Mat33.create(dirX.x(), dirY.x(), dirZ.x(), dirX.y(), dirY.y(), dirZ.y(), dirX.z(), dirY.z(), dirZ.z());
+        this.volume = CollisionConvex.create(this.convexHull, p, rotMat);
       }
       else {
         throw new Error("unsupported shape: "+this.shape);
@@ -30445,10 +30569,14 @@ class ColliderComponent extends Component {
         baseAabb = Aabb3.create(-this.radius, -this.radius, -this.radius, this.radius, this.radius, this.radius);
       }
       else if (this.shape.equals(ColliderShape.BOX)) {
-        baseAabb = Aabb3.create(-this.ex, -this.ey, -this.ez, this.ex, this.ey, this.ez);
+        baseAabb = Aabb3.create(-this.size.x()/2, -this.size.y()/2, -this.size.z()/2, this.size.x()/2, this.size.y()/2, this.size.z()/2);
       }
       else if (this.shape.equals(ColliderShape.CAPSULE)) {
         baseAabb = Aabb3.create(-this.radius, -this.height/2, -this.radius, this.radius, this.height/2, this.radius);
+      }
+      else if (this.shape.equals(ColliderShape.CONVEX)) {
+        Guard.notNull(this.convexHull, "convexHull must be defined for the convex shape");
+        baseAabb = this.convexHull.getAabb();
       }
       else {
         throw new Error("unsupported shape: "+this.shape);
@@ -30746,6 +30874,10 @@ class RigidBodyComponent extends Component {
         }
         else if (collider.getShape().equals(ColliderShape.BOX)) {
           res = res.add(Inertias.box(this.mass, collider.getSize().x(), collider.getSize().y(), collider.getSize().z()));
+          numColliders = numColliders+1;
+        }
+        else if (collider.getShape().equals(ColliderShape.CONVEX)) {
+          res = res.add(Inertias.convexHull(this.mass, collider.getConvexHull()));
           numColliders = numColliders+1;
         }
         else {
@@ -31046,13 +31178,12 @@ class BallSocketJointComponent extends RigidBodyJointComponent {
     return this.setJoint(BallSocketJointConfig.create(ActorId.of(actorA), ActorId.of(actorB), pos));
   }
 
-  renderDebug(gDriver, request, camera) {
+  renderDebug(renderer, request) {
     if (!request.hasDebugRenderRealm(DebugRenderRealm.JOINT)) {
       return ;
     }
-    let prend = gDriver.startRenderer("PrimitiveRenderer", BasicEnvironment.create(camera));
-    DebugRendering.sphere(prend, this.rigidBodyA.toGlobal(this.localPosA), 0.3, Rgb.BLUE);
-    DebugRendering.sphere(prend, this.rigidBodyB.toGlobal(this.localPosB), 0.3, Rgb.BLUE);
+    DebugRendering.sphere(renderer, this.rigidBodyA.toGlobal(this.localPosA), 0.3, Rgb.BLUE);
+    DebugRendering.sphere(renderer, this.rigidBodyB.toGlobal(this.localPosB), 0.3, Rgb.BLUE);
   }
 
   toString() {
@@ -31640,16 +31771,15 @@ class FixedJointComponent extends RigidBodyJointComponent {
     return this.setJoint(FixedJointConfig.create(ActorId.of(actorA), ActorId.of(actorB)));
   }
 
-  renderDebug(gDriver, request, camera) {
+  renderDebug(renderer, request) {
     if (!request.hasDebugRenderRealm(DebugRenderRealm.JOINT)) {
       return ;
     }
-    let prend = gDriver.startRenderer("PrimitiveRenderer", BasicEnvironment.create(camera));
     let pA = this.rigidBodyA.toGlobal(this.localPosA);
     let pB = this.rigidBodyB.toGlobal(this.localPosB);
-    DebugRendering.sphere(prend, pA, 0.3, Rgb.BLUE);
-    DebugRendering.sphere(prend, pB, 0.3, Rgb.BLUE);
-    DebugRendering.line(prend, pA, pB, Rgb.BLUE);
+    DebugRendering.sphere(renderer, pA, 0.3, Rgb.BLUE);
+    DebugRendering.sphere(renderer, pB, 0.3, Rgb.BLUE);
+    DebugRendering.line(renderer, pA, pB, Rgb.BLUE);
   }
 
   toString() {
@@ -33232,6 +33362,8 @@ class ComponentPrefab {
 }
 classRegistry.ComponentPrefab = ComponentPrefab;
 class CollisionGeometry {
+  static EPSILON = 1e-6;
+  static MAX_CONTACT_POINTS = 4;
   constructor() {
   }
 
@@ -33248,51 +33380,186 @@ class CollisionGeometry {
 
   static lineSegmentClosest(start, end, pt) {
     let diff = end.sub(start);
+    let dd = diff.dot(diff);
+    if (dd<=CollisionGeometry.EPSILON*CollisionGeometry.EPSILON) {
+      return start;
+    }
     let ptdiff = pt.sub(start);
-    let t = FMath.clamp(diff.dot(ptdiff)/diff.dot(diff), 0, 1);
+    let t = FMath.clamp(diff.dot(ptdiff)/dd, 0, 1);
     return start.addScaled(diff, t);
   }
 
-  static edgeEdgeContactPoint(aCenter, a1, a2, b1, b2, bShift, maxSep, maxPen, parThres) {
-    let adir = a2.subAndNormalize(a1);
-    let bdir = b2.subAndNormalize(b1);
-    let n = adir.cross(bdir);
-    if (n.sqrMag()<parThres) {
-      return null;
+  static segmentSegmentClosest(a1, a2, b1, b2) {
+    let d1 = a2.sub(a1);
+    let d2 = b2.sub(b1);
+    let r = a1.sub(b1);
+    let a = d1.dot(d1);
+    let e = d2.dot(d2);
+    let f = d2.dot(r);
+    let eps = CollisionGeometry.EPSILON*CollisionGeometry.EPSILON;
+    let s = 0;
+    let t = 0;
+    if (a<=eps&&e<=eps) {
+      s = 0;
+      t = 0;
     }
-    n = n.normalize();
-    let bToa = a1.sub(b1);
-    let sab = adir.dot(bdir);
-    let ra = bToa.dot(adir);
-    let rb = bToa.dot(bdir);
-    let t1 = (ra-sab*rb)/(sab*sab-1);
-    let t2 = (-rb+ra*sab)/(sab*sab-1);
-    if (t1<0||t1*t1>a2.sqrDist(a1)||t2<0||t2*t2>b2.sqrDist(b1)) {
-      return null;
-    }
-    let ap = a1.addScaled(adir, t1);
-    let bp = b1.addScaled(bdir, t2);
-    let centerToAp = ap.sub(aCenter);
-    let negN = n.scale(-1);
-    if (centerToAp.dot(negN)>centerToAp.dot(n)) {
-      n = negN;
-    }
-    if (bShift!=0) {
-      bp = bp.addScaled(n, -bShift);
-    }
-    let depth = ap.dot(n)-bp.dot(n);
-    let depthSqr = depth*depth;
-    if (depth>=0) {
-      if (depthSqr>maxPen) {
-        return null;
-      }
+    else if (a<=eps) {
+      s = 0;
+      t = FMath.clamp(f/e, 0, 1);
     }
     else {
-      if (depthSqr>maxSep) {
-        return null;
+      let c = d1.dot(r);
+      if (e<=eps) {
+        t = 0;
+        s = FMath.clamp(-c/a, 0, 1);
+      }
+      else {
+        let b = d1.dot(d2);
+        let denom = a*e-b*b;
+        if (denom>eps*a*e) {
+          s = FMath.clamp((b*f-c*e)/denom, 0, 1);
+        }
+        else {
+          s = 0;
+        }
+        t = (b*s+f)/e;
+        if (t<0) {
+          t = 0;
+          s = FMath.clamp(-c/a, 0, 1);
+        }
+        else if (t>1) {
+          t = 1;
+          s = FMath.clamp((b-c)/a, 0, 1);
+        }
       }
     }
-    return ContactPoint.create(ap, bp, n, depth);
+    return Dut.list(a1.addScaled(d1, s), b1.addScaled(d2, t));
+  }
+
+  static perpendicular(v) {
+    if (v.sqrMag()<=CollisionGeometry.EPSILON*CollisionGeometry.EPSILON) {
+      return Vec3.UP;
+    }
+    if (FMath.abs(v.x())>=0.57735) {
+      return Vec3.create(v.y(), -v.x(), 0.0).normalize();
+    }
+    else {
+      return Vec3.create(0, v.z(), -v.y()).normalize();
+    }
+  }
+
+  static roundedContact(coreA, radiusA, coreB, radiusB, fallbackNormal) {
+    let diff = coreB.sub(coreA);
+    let dst = diff.mag();
+    let n = dst>CollisionGeometry.EPSILON?diff.scale(1/dst):fallbackNormal;
+    let posA = coreA.addScaled(n, radiusA);
+    let posB = coreB.addScaled(n, -radiusB);
+    return ContactPoint.create(posA, posB, n, radiusA+radiusB-dst);
+  }
+
+  static clipPolygon(polygon, n, offset) {
+    let res = new ArrayList();
+    let size = polygon.size();
+    if (size==0) {
+      return res;
+    }
+    if (size==1) {
+      if (n.dot(polygon.get(0))<=offset) {
+        res.add(polygon.get(0));
+      }
+      return res;
+    }
+    for (let i = 0; i<size; ++i) {
+      if (size==2&&i==1) {
+        let last = polygon.get(1);
+        if (n.dot(last)<=offset) {
+          res.add(last);
+        }
+        break;
+      }
+      let a = polygon.get(i);
+      let b = polygon.get((i+1)%size);
+      let da = n.dot(a)-offset;
+      let db = n.dot(b)-offset;
+      if (da<=0) {
+        res.add(a);
+      }
+      if ((da<0&&db>0)||(da>0&&db<0)) {
+        let t = da/(da-db);
+        res.add(a.addScaled(b.sub(a), t));
+      }
+    }
+    return res;
+  }
+
+  static reduceContactPoints(cps) {
+    if (cps.size()<=CollisionGeometry.MAX_CONTACT_POINTS) {
+      return cps;
+    }
+    let n = cps.get(0).getNormal();
+    let i1 = 0;
+    for (let i = 1; i<cps.size(); ++i) {
+      if (cps.get(i).getDepth()>cps.get(i1).getDepth()) {
+        i1 = i;
+      }
+    }
+    let p1 = cps.get(i1).getPosB();
+    let i2 = -1;
+    let best = -1;
+    for (let i = 0; i<cps.size(); ++i) {
+      let d = cps.get(i).getPosB().sqrDist(p1);
+      if (i!=i1&&d>best) {
+        best = d;
+        i2 = i;
+      }
+    }
+    let p2 = cps.get(i2).getPosB();
+    let i3 = -1;
+    best = -1;
+    let bestSigned = 0;
+    for (let i = 0; i<cps.size(); ++i) {
+      if (i==i1||i==i2) {
+        continue;
+      }
+      let area = p2.sub(p1).cross(cps.get(i).getPosB().sub(p1)).dot(n);
+      if (FMath.abs(area)>best) {
+        best = FMath.abs(area);
+        bestSigned = area;
+        i3 = i;
+      }
+    }
+    if (bestSigned<0) {
+      let tmp = i1;
+      i1 = i2;
+      i2 = tmp;
+    }
+    let a = cps.get(i1).getPosB();
+    let b = cps.get(i2).getPosB();
+    let c = cps.get(i3).getPosB();
+    let i4 = -1;
+    best = 0;
+    for (let i = 0; i<cps.size(); ++i) {
+      if (i==i1||i==i2||i==i3) {
+        continue;
+      }
+      let p = cps.get(i).getPosB();
+      let ab = b.sub(a).cross(p.sub(a)).dot(n);
+      let bc = c.sub(b).cross(p.sub(b)).dot(n);
+      let ca = a.sub(c).cross(p.sub(c)).dot(n);
+      let outside = -FMath.min(ab, FMath.min(bc, ca));
+      if (outside>best) {
+        best = outside;
+        i4 = i;
+      }
+    }
+    let res = new ArrayList();
+    res.add(cps.get(i1));
+    res.add(cps.get(i2));
+    res.add(cps.get(i3));
+    if (i4!=-1) {
+      res.add(cps.get(i4));
+    }
+    return res;
   }
 
 }
@@ -33329,6 +33596,7 @@ const ColliderShape = Object.freeze({
   SPHERE: createColliderShape("SPHERE"),
   BOX: createColliderShape("BOX"),
   CAPSULE: createColliderShape("CAPSULE"),
+  CONVEX: createColliderShape("CONVEX"),
 
   valueOf(description) {
     if (typeof description !== 'string') {
@@ -33468,8 +33736,8 @@ class CollisionCapsule {
 
   initialize() {
     let sub = this.pivot2.sub(this.pivot1);
-    this.dir = sub.normalize();
     this.pivotDst = sub.mag();
+    this.dir = this.pivotDst>0?sub.scale(1/this.pivotDst):Vec3.UP;
   }
 
   getPivot1() {
@@ -33532,72 +33800,643 @@ class CollisionCapsule {
 
 }
 classRegistry.CollisionCapsule = CollisionCapsule;
-class CollisionBox {
-  pos;
-  ux;
-  uy;
-  uz;
-  ex;
-  ey;
-  ez;
-  point1;
-  point2;
-  point3;
-  point4;
-  point5;
-  point6;
-  point7;
-  point8;
+class ConvexHullFace {
+  indices;
   constructor() {
   }
 
   getClass() {
-    return "CollisionBox";
+    return "ConvexHullFace";
   }
 
   guardInvariants() {
   }
 
-  initPoints() {
-    let dx = this.ux.scale(this.ex);
-    let dy = this.uy.scale(this.ey);
-    let dz = this.uz.scale(this.ez);
-    this.point1 = this.pos.sub(dx).sub(dy).sub(dz);
-    this.point2 = this.pos.sub(dx).sub(dy).add(dz);
-    this.point3 = this.pos.add(dx).sub(dy).add(dz);
-    this.point4 = this.pos.add(dx).sub(dy).sub(dz);
-    this.point5 = this.pos.sub(dx).add(dy).sub(dz);
-    this.point6 = this.pos.add(dx).add(dy).sub(dz);
-    this.point7 = this.pos.add(dx).add(dy).add(dz);
-    this.point8 = this.pos.sub(dx).add(dy).add(dz);
+  getNumIndices() {
+    return this.indices.size();
+  }
+
+  getIndex(idx) {
+    return this.indices.get(idx);
+  }
+
+  getIndices() {
+    return this.indices;
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
+  toString() {
+  }
+
+  static create(indices) {
+    let res = new ConvexHullFace();
+    res.indices = Dut.copyImmutableList(indices);
+    res.guardInvariants();
+    return res;
+  }
+
+  static fromValues(...idxs) {
+    if (Array.isArray(idxs)&&idxs.length===1&&Array.isArray(idxs[0])) {
+      idxs = idxs[0];
+    }
+    let res = new ConvexHullFace();
+    let ilist = new ArrayList(idxs.length);
+    for (let x of idxs) {
+      ilist.add(x);
+    }
+    res.indices = Dut.copyImmutableList(ilist);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.ConvexHullFace = ConvexHullFace;
+class ConvexHull {
+  static EDGE_DIR_PARALLEL_THRESHOLD = 0.9999;
+  vertices;
+  faces;
+  faceNormals;
+  edges;
+  edgeFaces;
+  edgeDirs;
+  edgeDirIdxs;
+  aabb;
+  constructor() {
+  }
+
+  getClass() {
+    return "ConvexHull";
+  }
+
+  guardInvariants() {
+  }
+
+  initialize() {
+    this.faceNormals = new ArrayList();
+    for (let face of this.faces) {
+      let nx = 0;
+      let ny = 0;
+      let nz = 0;
+      for (let i = 0; i<face.getNumIndices(); ++i) {
+        let ia = face.getIndex(i);
+        let ib = face.getIndex((i+1)%face.getNumIndices());
+        let a = this.vertices.get(ia);
+        let b = this.vertices.get(ib);
+        nx = nx+(a.y()-b.y())*(a.z()+b.z());
+        ny = ny+(a.z()-b.z())*(a.x()+b.x());
+        nz = nz+(a.x()-b.x())*(a.y()+b.y());
+      }
+      let n = Vec3.create(nx, ny, nz);
+      Guard.beTrue(n.mag()>0, "face has zero area: %s", face);
+      this.faceNormals.add(n.normalize());
+    }
+    this.faceNormals = Collections.unmodifiableList(this.faceNormals);
+    this.edges = new ArrayList();
+    let adjacentFaces = new ArrayList();
+    this.edgeDirs = new ArrayList();
+    this.edgeDirIdxs = new ArrayList();
+    for (let f = 0; f<this.faces.size(); ++f) {
+      let face = this.faces.get(f);
+      for (let i = 0; i<face.getNumIndices(); ++i) {
+        let ia = face.getIndex(i);
+        let ib = face.getIndex((i+1)%face.getNumIndices());
+        let lo = IMath.min(ia, ib);
+        let hi = IMath.max(ia, ib);
+        let existing = -1;
+        for (let j = 0; j<this.edges.size()&&existing==-1; ++j) {
+          let elo = this.edges.get(j).get(0);
+          let ehi = this.edges.get(j).get(1);
+          if (elo==lo&&ehi==hi) {
+            existing = j;
+          }
+        }
+        if (existing!=-1) {
+          adjacentFaces.get(existing).add(f);
+          continue;
+        }
+        this.edges.add(Dut.immutableList(lo, hi));
+        let adjacent = new ArrayList();
+        adjacent.add(f);
+        adjacentFaces.add(adjacent);
+        let dir = this.vertices.get(hi).subAndNormalize(this.vertices.get(lo));
+        let dirIdx = -1;
+        for (let j = 0; j<this.edgeDirs.size()&&dirIdx==-1; ++j) {
+          if (FMath.abs(this.edgeDirs.get(j).dot(dir))>=ConvexHull.EDGE_DIR_PARALLEL_THRESHOLD) {
+            dirIdx = j;
+          }
+        }
+        if (dirIdx==-1) {
+          dirIdx = this.edgeDirs.size();
+          this.edgeDirs.add(dir);
+        }
+        this.edgeDirIdxs.add(dirIdx);
+      }
+    }
+    this.edges = Collections.unmodifiableList(this.edges);
+    this.edgeDirs = Collections.unmodifiableList(this.edgeDirs);
+    this.edgeDirIdxs = Collections.unmodifiableList(this.edgeDirIdxs);
+    this.edgeFaces = new ArrayList();
+    for (let i = 0; i<this.edges.size(); ++i) {
+      let adjacent = adjacentFaces.get(i);
+      this.edgeFaces.add(Dut.immutableList(adjacent.get(0), adjacent.get(1)));
+    }
+    this.edgeFaces = Collections.unmodifiableList(this.edgeFaces);
+    let v0 = this.vertices.get(0);
+    let minX = v0.x();
+    let minY = v0.y();
+    let minZ = v0.z();
+    let maxX = v0.x();
+    let maxY = v0.y();
+    let maxZ = v0.z();
+    for (let v of this.vertices) {
+      minX = FMath.min(minX, v.x());
+      minY = FMath.min(minY, v.y());
+      minZ = FMath.min(minZ, v.z());
+      maxX = FMath.max(maxX, v.x());
+      maxY = FMath.max(maxY, v.y());
+      maxZ = FMath.max(maxZ, v.z());
+    }
+    this.aabb = Aabb3.create(minX, minY, minZ, maxX, maxY, maxZ);
+  }
+
+  getVertices() {
+    return this.vertices;
+  }
+
+  getFaces() {
+    return this.faces;
+  }
+
+  getFaceNormals() {
+    return this.faceNormals;
+  }
+
+  getEdges() {
+    return this.edges;
+  }
+
+  getEdgeFaces() {
+    return this.edgeFaces;
+  }
+
+  getEdgeDirs() {
+    return this.edgeDirs;
+  }
+
+  getEdgeDirIdxs() {
+    return this.edgeDirIdxs;
+  }
+
+  getAabb() {
+    return this.aabb;
+  }
+
+  getVolume() {
+    let res = 0;
+    let ref = this.vertices.get(0);
+    for (let face of this.faces) {
+      let i0 = face.getIndex(0);
+      let a = this.vertices.get(i0).sub(ref);
+      for (let i = 1; i<face.getNumIndices()-1; ++i) {
+        let i1 = face.getIndex(i);
+        let i2 = face.getIndex(i+1);
+        let b = this.vertices.get(i1).sub(ref);
+        let c = this.vertices.get(i2).sub(ref);
+        res = res+a.dot(b.cross(c));
+      }
+    }
+    return res/6;
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
+  toString() {
+  }
+
+  static create(points) {
+    return ConvexHullBuilder.build(points);
+  }
+
+  static createBox(size) {
+    Guard.positive(size.x(), "size.x must be positive");
+    Guard.positive(size.y(), "size.y must be positive");
+    Guard.positive(size.z(), "size.z must be positive");
+    let ex = size.x()/2;
+    let ey = size.y()/2;
+    let ez = size.z()/2;
+    let vertices = Dut.list(Vec3.create(-ex, -ey, -ez), Vec3.create(-ex, -ey, ez), Vec3.create(ex, -ey, ez), Vec3.create(ex, -ey, -ez), Vec3.create(-ex, ey, -ez), Vec3.create(ex, ey, -ez), Vec3.create(ex, ey, ez), Vec3.create(-ex, ey, ez));
+    let faces = Dut.list(ConvexHullFace.fromValues(0, 3, 2, 1), ConvexHullFace.fromValues(4, 7, 6, 5), ConvexHullFace.fromValues(0, 1, 7, 4), ConvexHullFace.fromValues(3, 5, 6, 2), ConvexHullFace.fromValues(0, 4, 5, 3), ConvexHullFace.fromValues(1, 2, 6, 7));
+    return ConvexHull.createFromFaces(vertices, faces);
+  }
+
+  static createFromFaces(vertices, faces) {
+    let res = new ConvexHull();
+    res.vertices = Dut.copyImmutableList(vertices);
+    res.faces = Dut.copyImmutableList(faces);
+    res.guardInvariants();
+    res.initialize();
+    return res;
+  }
+
+}
+classRegistry.ConvexHull = ConvexHull;
+class ConvexHullBuilder {
+  static RELATIVE_TOLERANCE = 1e-5;
+  static COPLANAR_THRESHOLD = 0.9999;
+  points;
+  eps;
+  inner;
+  triA = new ArrayList();
+  triB = new ArrayList();
+  triC = new ArrayList();
+  triNormals = new ArrayList();
+  triOffsets = new ArrayList();
+  triAlive = new ArrayList();
+  constructor() {
+  }
+
+  getClass() {
+    return "ConvexHullBuilder";
+  }
+
+  buildHull() {
+    let min = this.points.get(0);
+    let max = this.points.get(0);
+    for (let p of this.points) {
+      min = Vec3.create(FMath.min(min.x(), p.x()), FMath.min(min.y(), p.y()), FMath.min(min.z(), p.z()));
+      max = Vec3.create(FMath.max(max.x(), p.x()), FMath.max(max.y(), p.y()), FMath.max(max.z(), p.z()));
+    }
+    let size = max.dist(min);
+    Guard.beTrue(size>0, "points cannot be all the same");
+    this.eps = size*ConvexHullBuilder.RELATIVE_TOLERANCE;
+    let i0 = 0;
+    for (let i = 1; i<this.points.size(); ++i) {
+      if (this.points.get(i).x()<this.points.get(i0).x()) {
+        i0 = i;
+      }
+    }
+    let p0 = this.points.get(i0);
+    let i1 = -1;
+    let best = 0;
+    for (let i = 0; i<this.points.size(); ++i) {
+      let d = this.points.get(i).dist(p0);
+      if (d>best) {
+        best = d;
+        i1 = i;
+      }
+    }
+    Guard.beTrue(best>this.eps, "points cannot be all the same");
+    let p1 = this.points.get(i1);
+    let dir = p1.subAndNormalize(p0);
+    let i2 = -1;
+    best = 0;
+    for (let i = 0; i<this.points.size(); ++i) {
+      let d = this.points.get(i).sub(p0).cross(dir).mag();
+      if (d>best) {
+        best = d;
+        i2 = i;
+      }
+    }
+    Guard.beTrue(best>this.eps, "points cannot be collinear");
+    let p2 = this.points.get(i2);
+    let n = p1.sub(p0).crossAndNormalize(p2.sub(p0));
+    let i3 = -1;
+    best = 0;
+    for (let i = 0; i<this.points.size(); ++i) {
+      let d = FMath.abs(this.points.get(i).sub(p0).dot(n));
+      if (d>best) {
+        best = d;
+        i3 = i;
+      }
+    }
+    Guard.beTrue(best>this.eps, "points cannot be coplanar");
+    let p3 = this.points.get(i3);
+    this.inner = p0.add(p1).add(p2).add(p3).scale(0.25);
+    this.addTriangle(i0, i1, i2);
+    this.addTriangle(i0, i1, i3);
+    this.addTriangle(i0, i2, i3);
+    this.addTriangle(i1, i2, i3);
+    for (let k = 0; k<this.points.size(); ++k) {
+      if (k==i0||k==i1||k==i2||k==i3) {
+        continue;
+      }
+      this.addPoint(k);
+    }
+    return this.mergeTriangles();
+  }
+
+  addTriangle(a, b, c) {
+    let pa = this.points.get(a);
+    let n = this.points.get(b).sub(pa).crossAndNormalize(this.points.get(c).sub(pa));
+    let d = n.dot(pa);
+    if (n.dot(this.inner)-d>0) {
+      this.triA.add(a);
+      this.triB.add(c);
+      this.triC.add(b);
+      this.triNormals.add(n.scale(-1));
+      this.triOffsets.add(-d);
+    }
+    else {
+      this.triA.add(a);
+      this.triB.add(b);
+      this.triC.add(c);
+      this.triNormals.add(n);
+      this.triOffsets.add(d);
+    }
+    this.triAlive.add(true);
+  }
+
+  addPoint(k) {
+    let p = this.points.get(k);
+    let visible = new ArrayList();
+    for (let i = 0; i<this.triAlive.size(); ++i) {
+      let offset = this.triOffsets.get(i);
+      if (this.triAlive.get(i)&&this.triNormals.get(i).dot(p)-offset>this.eps) {
+        visible.add(i);
+      }
+    }
+    if (visible.isEmpty()) {
+      return ;
+    }
+    let edgeFrom = new ArrayList();
+    let edgeTo = new ArrayList();
+    for (let i = 0; i<visible.size(); ++i) {
+      let t = visible.get(i);
+      let a = this.triA.get(t);
+      let b = this.triB.get(t);
+      let c = this.triC.get(t);
+      edgeFrom.add(a);
+      edgeTo.add(b);
+      edgeFrom.add(b);
+      edgeTo.add(c);
+      edgeFrom.add(c);
+      edgeTo.add(a);
+      this.triAlive.set(t, false);
+    }
+    for (let i = 0; i<edgeFrom.size(); ++i) {
+      let from = edgeFrom.get(i);
+      let to = edgeTo.get(i);
+      let hasOpposite = false;
+      for (let j = 0; j<edgeFrom.size()&&!hasOpposite; ++j) {
+        let f = edgeFrom.get(j);
+        let t = edgeTo.get(j);
+        hasOpposite = f==to&&t==from;
+      }
+      if (!hasOpposite) {
+        this.addTriangle(from, to, k);
+      }
+    }
+  }
+
+  mergeTriangles() {
+    let groupNormals = new ArrayList();
+    let groupOffsets = new ArrayList();
+    let groupVertices = new ArrayList();
+    for (let t = 0; t<this.triAlive.size(); ++t) {
+      if (!this.triAlive.get(t)) {
+        continue;
+      }
+      let n = this.triNormals.get(t);
+      let d = this.triOffsets.get(t);
+      let group = -1;
+      for (let g = 0; g<groupNormals.size()&&group==-1; ++g) {
+        let gn = groupNormals.get(g);
+        let gd = groupOffsets.get(g);
+        if (gn.dot(n)>=ConvexHullBuilder.COPLANAR_THRESHOLD&&FMath.abs(gn.dot(this.points.get(this.triA.get(t)))-gd)<=this.eps&&FMath.abs(gn.dot(this.points.get(this.triB.get(t)))-gd)<=this.eps&&FMath.abs(gn.dot(this.points.get(this.triC.get(t)))-gd)<=this.eps) {
+          group = g;
+        }
+      }
+      if (group==-1) {
+        group = groupNormals.size();
+        groupNormals.add(n);
+        groupOffsets.add(d);
+        groupVertices.add(new ArrayList());
+      }
+      ConvexHullBuilder.addUnique(groupVertices.get(group), this.triA.get(t));
+      ConvexHullBuilder.addUnique(groupVertices.get(group), this.triB.get(t));
+      ConvexHullBuilder.addUnique(groupVertices.get(group), this.triC.get(t));
+    }
+    let mapping = new ArrayList();
+    for (let i = 0; i<this.points.size(); ++i) {
+      mapping.add(-1);
+    }
+    let vertices = new ArrayList();
+    let faces = new ArrayList();
+    for (let g = 0; g<groupNormals.size(); ++g) {
+      let polygon = this.createPolygon(groupVertices.get(g), groupNormals.get(g));
+      if (polygon.size()<3) {
+        continue;
+      }
+      let faceIdxs = new ArrayList();
+      for (let i = 0; i<polygon.size(); ++i) {
+        let idx = polygon.get(i);
+        let mapped = mapping.get(idx);
+        if (mapped==-1) {
+          mapped = vertices.size();
+          mapping.set(idx, mapped);
+          vertices.add(this.points.get(idx));
+        }
+        faceIdxs.add(mapped);
+      }
+      faces.add(ConvexHullFace.create(faceIdxs));
+    }
+    return ConvexHull.createFromFaces(vertices, faces);
+  }
+
+  createPolygon(idxs, n) {
+    let u = CollisionGeometry.perpendicular(n);
+    let v = n.cross(u);
+    let xs = new ArrayList();
+    let ys = new ArrayList();
+    for (let i = 0; i<idxs.size(); ++i) {
+      let idx = idxs.get(i);
+      let p = this.points.get(idx);
+      xs.add(p.dot(u));
+      ys.add(p.dot(v));
+    }
+    let areaEps = this.eps*this.eps;
+    let start = 0;
+    for (let i = 1; i<idxs.size(); ++i) {
+      let xi = xs.get(i);
+      let yi = ys.get(i);
+      let xs0 = xs.get(start);
+      let ys0 = ys.get(start);
+      if (xi<xs0||(xi==xs0&&yi<ys0)) {
+        start = i;
+      }
+    }
+    let res = new ArrayList();
+    let cur = start;
+    for (let iter = 0; iter<=idxs.size(); ++iter) {
+      res.add(idxs.get(cur));
+      let cx = xs.get(cur);
+      let cy = ys.get(cur);
+      let cand = cur==0?1:0;
+      for (let j = 0; j<idxs.size(); ++j) {
+        if (j==cur||j==cand) {
+          continue;
+        }
+        let ax = xs.get(cand)-cx;
+        let ay = ys.get(cand)-cy;
+        let bx = xs.get(j)-cx;
+        let by = ys.get(j)-cy;
+        let cross = ax*by-ay*bx;
+        if (cross<-areaEps) {
+          cand = j;
+        }
+        else if (cross<=areaEps&&bx*bx+by*by>ax*ax+ay*ay) {
+          cand = j;
+        }
+      }
+      cur = cand;
+      let dx = xs.get(cur)-xs.get(start);
+      let dy = ys.get(cur)-ys.get(start);
+      if (cur==start||dx*dx+dy*dy<=areaEps) {
+        break;
+      }
+    }
+    return res;
+  }
+
+  static addUnique(list, value) {
+    for (let i = 0; i<list.size(); ++i) {
+      let v = list.get(i);
+      if (v==value) {
+        return ;
+      }
+    }
+    list.add(value);
+  }
+
+  static build(points) {
+    Guard.notNullCollection(points, "points cannot have null element");
+    Guard.beTrue(points.size()>=4, "at least 4 points are required");
+    let builder = new ConvexHullBuilder();
+    builder.points = points;
+    return builder.buildHull();
+  }
+
+}
+classRegistry.ConvexHullBuilder = ConvexHullBuilder;
+class CollisionConvex {
+  hull;
+  pos;
+  rot;
+  vertices;
+  faceNormals;
+  faceOffsets;
+  edgeDirs;
+  center;
+  aabb;
+  constructor() {
+  }
+
+  getClass() {
+    return "CollisionConvex";
+  }
+
+  guardInvariants() {
+  }
+
+  initialize() {
+    this.vertices = new ArrayList();
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+    for (let v of this.hull.getVertices()) {
+      let w = this.pos.add(this.rot.mul(v));
+      this.vertices.add(w);
+      cx = cx+w.x();
+      cy = cy+w.y();
+      cz = cz+w.z();
+    }
+    this.vertices = Collections.unmodifiableList(this.vertices);
+    let num = this.vertices.size();
+    this.center = Vec3.create(cx/num, cy/num, cz/num);
+    this.faceNormals = new ArrayList();
+    this.faceOffsets = new ArrayList();
+    for (let i = 0; i<this.hull.getFaces().size(); ++i) {
+      let n = this.rot.mul(this.hull.getFaceNormals().get(i)).normalize();
+      let i0 = this.hull.getFaces().get(i).getIndex(0);
+      this.faceNormals.add(n);
+      this.faceOffsets.add(n.dot(this.vertices.get(i0)));
+    }
+    this.faceNormals = Collections.unmodifiableList(this.faceNormals);
+    this.faceOffsets = Collections.unmodifiableList(this.faceOffsets);
+    this.edgeDirs = new ArrayList();
+    for (let dir of this.hull.getEdgeDirs()) {
+      this.edgeDirs.add(this.rot.mul(dir).normalize());
+    }
+    this.edgeDirs = Collections.unmodifiableList(this.edgeDirs);
+    let v0 = this.vertices.get(0);
+    let minX = v0.x();
+    let minY = v0.y();
+    let minZ = v0.z();
+    let maxX = v0.x();
+    let maxY = v0.y();
+    let maxZ = v0.z();
+    for (let v of this.vertices) {
+      minX = FMath.min(minX, v.x());
+      minY = FMath.min(minY, v.y());
+      minZ = FMath.min(minZ, v.z());
+      maxX = FMath.max(maxX, v.x());
+      maxY = FMath.max(maxY, v.y());
+      maxZ = FMath.max(maxZ, v.z());
+    }
+    this.aabb = Aabb3.create(minX, minY, minZ, maxX, maxY, maxZ);
+  }
+
+  getHull() {
+    return this.hull;
   }
 
   getPos() {
     return this.pos;
   }
 
-  getUx() {
-    return this.ux;
+  getRot() {
+    return this.rot;
   }
 
-  getUy() {
-    return this.uy;
+  getVertices() {
+    return this.vertices;
   }
 
-  getUz() {
-    return this.uz;
+  getFaces() {
+    return this.hull.getFaces();
   }
 
-  getEx() {
-    return this.ex;
+  getFaceNormals() {
+    return this.faceNormals;
   }
 
-  getEy() {
-    return this.ey;
+  getFaceOffsets() {
+    return this.faceOffsets;
   }
 
-  getEz() {
-    return this.ez;
+  getEdges() {
+    return this.hull.getEdges();
+  }
+
+  getEdgeDirs() {
+    return this.edgeDirs;
+  }
+
+  getCenter() {
+    return this.center;
   }
 
   interpolate(b, t) {
@@ -33605,104 +34444,120 @@ class CollisionBox {
   }
 
   getAaabb() {
-    let d = FMath.max(FMath.max(this.ex, this.ey), this.ez)+0.1;
-    return Aabb3.create(this.pos.x()-d, this.pos.y()-d, this.pos.z()-d, this.pos.x()+d, this.pos.y()+d, this.pos.z()+d);
+    return this.aabb.expand(0.1);
   }
 
-  getPoint1() {
-    return this.point1;
+  faceDistance(faceIdx, pt) {
+    let offset = this.faceOffsets.get(faceIdx);
+    return this.faceNormals.get(faceIdx).dot(pt)-offset;
   }
 
-  getPoint2() {
-    return this.point2;
+  maxDistanceFace(pt) {
+    let res = 0;
+    let best = this.faceDistance(0, pt);
+    for (let i = 1; i<this.faceNormals.size(); ++i) {
+      let d = this.faceDistance(i, pt);
+      if (d>best) {
+        best = d;
+        res = i;
+      }
+    }
+    return res;
   }
 
-  getPoint3() {
-    return this.point3;
+  isInside(pt) {
+    for (let i = 0; i<this.faceNormals.size(); ++i) {
+      if (this.faceDistance(i, pt)>0) {
+        return false;
+      }
+    }
+    return true;
   }
 
-  getPoint4() {
-    return this.point4;
+  getFaceVertices(faceIdx) {
+    let face = this.hull.getFaces().get(faceIdx);
+    let res = new ArrayList(face.getNumIndices());
+    for (let i = 0; i<face.getNumIndices(); ++i) {
+      let idx = face.getIndex(i);
+      res.add(this.vertices.get(idx));
+    }
+    return res;
   }
 
-  getPoint5() {
-    return this.point5;
+  isProjectionInFace(faceIdx, pt, tolerance) {
+    let face = this.hull.getFaces().get(faceIdx);
+    let n = this.faceNormals.get(faceIdx);
+    for (let i = 0; i<face.getNumIndices(); ++i) {
+      let ia = face.getIndex(i);
+      let ib = face.getIndex((i+1)%face.getNumIndices());
+      let a = this.vertices.get(ia);
+      let sideNormal = this.vertices.get(ib).sub(a).crossAndNormalize(n);
+      if (sideNormal.dot(pt.sub(a))>tolerance) {
+        return false;
+      }
+    }
+    return true;
   }
 
-  getPoint6() {
-    return this.point6;
+  supportIdx(dir) {
+    let res = 0;
+    let best = dir.dot(this.vertices.get(0));
+    for (let i = 1; i<this.vertices.size(); ++i) {
+      let d = dir.dot(this.vertices.get(i));
+      if (d>best) {
+        best = d;
+        res = i;
+      }
+    }
+    return res;
   }
 
-  getPoint7() {
-    return this.point7;
-  }
-
-  getPoint8() {
-    return this.point8;
+  support(dir) {
+    return this.vertices.get(this.supportIdx(dir));
   }
 
   closestPoint(pt) {
-    let d = pt.sub(this.pos);
-    let dx = d.dot(this.ux);
-    let dy = d.dot(this.uy);
-    let dz = d.dot(this.uz);
-    if (dx>=-this.ex&&dx<=this.ex&&dy>=-this.ey&&dy<=this.ey&&dz>=-this.ez&&dz<=this.ez) {
+    let inside = true;
+    for (let i = 0; i<this.faceNormals.size(); ++i) {
+      let d = this.faceDistance(i, pt);
+      if (d>0) {
+        inside = false;
+        if (this.isProjectionInFace(i, pt, 0)) {
+          return pt.addScaled(this.faceNormals.get(i), -d);
+        }
+      }
+    }
+    if (inside) {
       return pt;
     }
-    if (dx>this.ex) {
-      dx = this.ex;
+    let res = null;
+    let best = Float.POSITIVE_INFINITY;
+    for (let edge of this.hull.getEdges()) {
+      let ia = edge.get(0);
+      let ib = edge.get(1);
+      let cp = CollisionGeometry.lineSegmentClosest(this.vertices.get(ia), this.vertices.get(ib), pt);
+      let d = cp.sqrDist(pt);
+      if (d<best) {
+        best = d;
+        res = cp;
+      }
     }
-    if (dx<-this.ex) {
-      dx = -this.ex;
-    }
-    if (dy>this.ey) {
-      dy = this.ey;
-    }
-    if (dy<-this.ey) {
-      dy = -this.ey;
-    }
-    if (dz>this.ez) {
-      dz = this.ez;
-    }
-    if (dz<-this.ez) {
-      dz = -this.ez;
-    }
-    return this.pos.add(this.ux.scale(dx)).add(this.uy.scale(dy)).add(this.uz.scale(dz));
+    return res;
   }
 
-  collides(center, radius) {
-    let d = center.sub(this.pos);
-    let dx = FMath.abs(d.dot(this.ux));
-    let dy = FMath.abs(d.dot(this.uy));
-    let dz = FMath.abs(d.dot(this.uz));
-    return dx<=this.ex+radius&&dy<=this.ey+radius&&dz<=this.ez+radius;
+  collides(particle, radius) {
+    return this.closestPoint(particle).dist(particle)<=radius;
   }
 
   projectToNormal(n) {
-    let p = n.dot(this.point1);
-    let max = p;
+    let p = n.dot(this.vertices.get(0));
     let min = p;
-    p = n.dot(this.point2);
-    max = FMath.max(max, p);
-    min = FMath.min(min, p);
-    p = n.dot(this.point3);
-    max = FMath.max(max, p);
-    min = FMath.min(min, p);
-    p = n.dot(this.point4);
-    max = FMath.max(max, p);
-    min = FMath.min(min, p);
-    p = n.dot(this.point5);
-    max = FMath.max(max, p);
-    min = FMath.min(min, p);
-    p = n.dot(this.point6);
-    max = FMath.max(max, p);
-    min = FMath.min(min, p);
-    p = n.dot(this.point7);
-    max = FMath.max(max, p);
-    min = FMath.min(min, p);
-    p = n.dot(this.point8);
-    max = FMath.max(max, p);
-    min = FMath.min(min, p);
+    let max = p;
+    for (let i = 1; i<this.vertices.size(); ++i) {
+      p = n.dot(this.vertices.get(i));
+      min = FMath.min(min, p);
+      max = FMath.max(max, p);
+    }
     return Interval2.create(min, max);
   }
 
@@ -33717,48 +34572,18 @@ class CollisionBox {
   toString() {
   }
 
-  static create() {
-    if (arguments.length===7&&arguments[0] instanceof Vec3&&arguments[1] instanceof Vec3&&arguments[2] instanceof Vec3&&arguments[3] instanceof Vec3&& typeof arguments[4]==="number"&& typeof arguments[5]==="number"&& typeof arguments[6]==="number") {
-      return CollisionBox.create_7_Vec3_Vec3_Vec3_Vec3_number_number_number(arguments[0], arguments[1], arguments[2], arguments[3], arguments[4], arguments[5], arguments[6]);
-    }
-    else if (arguments.length===5&&arguments[0] instanceof Vec3&&arguments[1] instanceof Mat33&& typeof arguments[2]==="number"&& typeof arguments[3]==="number"&& typeof arguments[4]==="number") {
-      return CollisionBox.create_5_Vec3_Mat33_number_number_number(arguments[0], arguments[1], arguments[2], arguments[3], arguments[4]);
-    }
-    else {
-      throw new Error("ambiguous overload");
-    }
-  }
-
-  static create_7_Vec3_Vec3_Vec3_Vec3_number_number_number(pos, ux, uy, uz, ex, ey, ez) {
-    let res = new CollisionBox();
+  static create(hull, pos, rot) {
+    let res = new CollisionConvex();
+    res.hull = hull;
     res.pos = pos;
-    res.ux = ux;
-    res.uy = uy;
-    res.uz = uz;
-    res.ex = ex;
-    res.ey = ey;
-    res.ez = ez;
+    res.rot = rot;
     res.guardInvariants();
-    res.initPoints();
-    return res;
-  }
-
-  static create_5_Vec3_Mat33_number_number_number(pos, rot, ex, ey, ez) {
-    let res = new CollisionBox();
-    res.pos = pos;
-    res.ux = rot.mul(Vec3.create(1, 0, 0)).normalize();
-    res.uy = rot.mul(Vec3.create(0, 1, 0)).normalize();
-    res.uz = rot.mul(Vec3.create(0, 0, 1)).normalize();
-    res.ex = ex;
-    res.ey = ey;
-    res.ez = ez;
-    res.guardInvariants();
-    res.initPoints();
+    res.initialize();
     return res;
   }
 
 }
-classRegistry.CollisionBox = CollisionBox;
+classRegistry.CollisionConvex = CollisionConvex;
 class CollisionVolumeDetectionProfile {
   layer;
   actorMatcher;
@@ -34213,24 +35038,23 @@ class CollisionGrid {
     return res;
   }
 
-  renderDebug(gDriver, request, camera) {
+  renderDebug(renderer, request) {
     if (request.hasDebugRenderRealm(DebugRenderRealm.SPACE_PARTITIONING)) {
       let spaceMin = this.space.min();
       let spaceMax = this.space.max();
-      let prend = gDriver.startRenderer("PrimitiveRenderer", BasicEnvironment.create(camera));
       for (let cy = 0; cy<=this.numCellsY; ++cy) {
         for (let cz = 0; cz<=this.numCellsZ; ++cz) {
-          prend.line(Vec3.create(spaceMin.x(), spaceMin.y()+this.cellSize*cy, spaceMin.y()+this.cellSize*cz), Vec3.create(spaceMax.x(), spaceMin.y()+this.cellSize*cy, spaceMin.y()+this.cellSize*cz), CollisionGrid.GRID_COLOR);
+          renderer.line(Vec3.create(spaceMin.x(), spaceMin.y()+this.cellSize*cy, spaceMin.y()+this.cellSize*cz), Vec3.create(spaceMax.x(), spaceMin.y()+this.cellSize*cy, spaceMin.y()+this.cellSize*cz), CollisionGrid.GRID_COLOR);
         }
       }
       for (let cx = 0; cx<=this.numCellsX; ++cx) {
         for (let cz = 0; cz<=this.numCellsZ; ++cz) {
-          prend.line(Vec3.create(spaceMin.x()+this.cellSize*cx, spaceMin.y(), spaceMin.y()+this.cellSize*cz), Vec3.create(spaceMin.x()+this.cellSize*cx, spaceMax.y(), spaceMin.y()+this.cellSize*cz), CollisionGrid.GRID_COLOR);
+          renderer.line(Vec3.create(spaceMin.x()+this.cellSize*cx, spaceMin.y(), spaceMin.y()+this.cellSize*cz), Vec3.create(spaceMin.x()+this.cellSize*cx, spaceMax.y(), spaceMin.y()+this.cellSize*cz), CollisionGrid.GRID_COLOR);
         }
       }
       for (let cx = 0; cx<=this.numCellsX; ++cx) {
         for (let cy = 0; cy<=this.numCellsY; ++cy) {
-          prend.line(Vec3.create(spaceMin.x()+this.cellSize*cx, spaceMin.y()+this.cellSize*cy, spaceMin.y()), Vec3.create(spaceMin.x()+this.cellSize*cx, spaceMin.y()+this.cellSize*cy, spaceMax.y()), CollisionGrid.GRID_COLOR);
+          renderer.line(Vec3.create(spaceMin.x()+this.cellSize*cx, spaceMin.y()+this.cellSize*cy, spaceMin.y()), Vec3.create(spaceMin.x()+this.cellSize*cx, spaceMin.y()+this.cellSize*cy, spaceMax.y()), CollisionGrid.GRID_COLOR);
         }
       }
     }
@@ -34339,8 +35163,8 @@ class CollisionGridBroadphaseManager {
     return this.grid.getCandidates(aabb);
   }
 
-  renderDebug(gDriver, request, camera) {
-    this.grid.renderDebug(gDriver, request, camera);
+  renderDebug(renderer, request) {
+    this.grid.renderDebug(renderer, request);
   }
 
   ensureGrid(aabb) {
@@ -34564,9 +35388,9 @@ class BroadphaseCollisionManager {
     return Dut.copyList(res);
   }
 
-  renderDebug(gDriver, request, camera) {
+  renderDebug(renderer, request) {
     if (this.broadphase instanceof DebugRenderable) {
-      (this.broadphase).this.renderDebug(gDriver, request, camera);
+      (this.broadphase).this.renderDebug(renderer, request);
     }
   }
 
@@ -34686,7 +35510,7 @@ class ContactPoint {
     res.posB = this.posA;
     res.normal = this.normal.scale(-1);
     res.tangent1 = this.tangent1.scale(-1);
-    res.tangent2 = this.tangent2.scale(-1);
+    res.tangent2 = this.tangent2;
     res.depth = this.depth;
     return res;
   }
@@ -34810,11 +35634,7 @@ class SphereSphereCollisions {
     if (dst>sphereA.getRadius()+sphereB.getRadius()+error) {
       return Collections.emptyList();
     }
-    let n = sphereB.getPos().sub(sphereA.getPos()).normalize();
-    let d = sphereA.getRadius()+sphereB.getRadius()-dst;
-    let posA = sphereA.getPos().addScaled(n, sphereA.getRadius());
-    let posB = sphereB.getPos().addScaled(n, -sphereB.getRadius());
-    let contactPoint = ContactPoint.create(posA, posB, n, d);
+    let contactPoint = CollisionGeometry.roundedContact(sphereA.getPos(), sphereA.getRadius(), sphereB.getPos(), sphereB.getRadius(), Vec3.UP);
     return Dut.list(contactPoint);
   }
 
@@ -34843,11 +35663,8 @@ class CapsuleSphereCollisions {
     if (dst>capsule.getRadius()+sphere.getRadius()+error) {
       return Collections.emptyList();
     }
-    let n = sphere.getPos().sub(closest).normalize();
-    let depth = capsule.getRadius()+sphere.getRadius()-dst;
-    let posA = closest.addScaled(n, capsule.getRadius());
-    let posB = sphere.getPos().addScaled(n, -sphere.getRadius());
-    let contactPoint = ContactPoint.create(posA, posB, n, depth);
+    let fallbackNormal = CollisionGeometry.perpendicular(capsule.getDir());
+    let contactPoint = CollisionGeometry.roundedContact(closest, capsule.getRadius(), sphere.getPos(), sphere.getRadius(), fallbackNormal);
     return Collections.singletonList(contactPoint);
   }
 
@@ -34862,551 +35679,614 @@ class CapsuleCapsuleCollisions {
   }
 
   static isCollision(capsuleA, capsuleB, error, parallelError) {
-    let n = capsuleA.getDir().cross(capsuleB.getDir());
-    if (n.sqrMag()<parallelError) {
-      let p1 = CollisionGeometry.lineSegmentClosest(capsuleA.getPivot1(), capsuleA.getPivot2(), capsuleB.getPivot1());
-      let dst1 = p1.dist(capsuleB.getPivot1());
-      let p2 = CollisionGeometry.lineSegmentClosest(capsuleA.getPivot1(), capsuleA.getPivot2(), capsuleB.getPivot2());
-      let dst2 = p2.dist(capsuleB.getPivot2());
-      let p3 = CollisionGeometry.lineSegmentClosest(capsuleB.getPivot1(), capsuleB.getPivot2(), capsuleA.getPivot1());
-      let dst3 = p3.dist(capsuleA.getPivot1());
-      let p4 = CollisionGeometry.lineSegmentClosest(capsuleB.getPivot1(), capsuleB.getPivot2(), capsuleA.getPivot2());
-      let dst4 = p4.dist(capsuleA.getPivot2());
-      if (dst1<=error||dst2<=error||dst3<=error||dst4<=error) {
-        return false;
-      }
-      let cut = capsuleA.getRadius()+capsuleB.getRadius()+error;
-      if (dst1>cut&&dst2>cut&&dst3>cut&&dst4>cut) {
-        return false;
-      }
-      return true;
-    }
-    else {
-      n = n.normalize();
-      let n1 = capsuleA.getDir().cross(n);
-      let n2 = capsuleB.getDir().cross(n);
-      let t1 = capsuleB.getPivot1().sub(capsuleA.getPivot1()).dot(n2)/capsuleA.getDir().dot(n2);
-      let t2 = capsuleA.getPivot1().sub(capsuleB.getPivot1()).dot(n1)/capsuleB.getDir().dot(n1);
-      let p1 = capsuleA.getPivot1().add(capsuleA.getDir().scale(t1));
-      let p2 = capsuleB.getPivot1().add(capsuleB.getDir().scale(t2));
-      if (t1<0||t1>capsuleA.getPivotDst()) {
-        t1 = FMath.clamp(t1, 0, capsuleA.getPivotDst());
-        p1 = capsuleA.getPivot1().add(capsuleA.getDir().scale(t1));
-        t2 = CollisionGeometry.lineProjectedDst(capsuleB.getPivot1(), capsuleB.getDir(), p1);
-        p2 = capsuleB.getPivot1().add(capsuleB.getDir().scale(t2));
-      }
-      if (t2<0||t2>capsuleB.getPivotDst()) {
-        t2 = FMath.clamp(t2, 0, capsuleB.getPivotDst());
-        p2 = capsuleB.getPivot1().add(capsuleB.getDir().scale(t2));
-        t1 = FMath.clamp(CollisionGeometry.lineProjectedDst(capsuleA.getPivot1(), capsuleA.getDir(), p2), 0, capsuleA.getPivotDst());
-        p1 = capsuleA.getPivot1().add(capsuleA.getDir().scale(t1));
-      }
-      let dst = p1.dist(p2);
-      if (dst<error) {
-        return false;
-      }
-      if (dst>capsuleA.getRadius()+capsuleB.getRadius()+error) {
-        return false;
-      }
-      return true;
-    }
+    let closest = CollisionGeometry.segmentSegmentClosest(capsuleA.getPivot1(), capsuleA.getPivot2(), capsuleB.getPivot1(), capsuleB.getPivot2());
+    let dst = closest.get(0).dist(closest.get(1));
+    return dst<=capsuleA.getRadius()+capsuleB.getRadius()+error;
   }
 
   static getContactPoints(capsuleA, capsuleB, error, parallelError) {
-    let n = capsuleA.getDir().cross(capsuleB.getDir());
-    if (n.sqrMag()<parallelError) {
-      let p1 = CollisionGeometry.lineSegmentClosest(capsuleA.getPivot1(), capsuleA.getPivot2(), capsuleB.getPivot1());
-      let dst1 = p1.dist(capsuleB.getPivot1());
-      let p2 = CollisionGeometry.lineSegmentClosest(capsuleA.getPivot1(), capsuleA.getPivot2(), capsuleB.getPivot2());
-      let dst2 = p2.dist(capsuleB.getPivot2());
-      let p3 = CollisionGeometry.lineSegmentClosest(capsuleB.getPivot1(), capsuleB.getPivot2(), capsuleA.getPivot1());
-      let dst3 = p3.dist(capsuleA.getPivot1());
-      let p4 = CollisionGeometry.lineSegmentClosest(capsuleB.getPivot1(), capsuleB.getPivot2(), capsuleA.getPivot2());
-      let dst4 = p4.dist(capsuleA.getPivot2());
-      if (dst1<=error||dst2<=error||dst3<=error||dst4<=error) {
-        return Collections.emptyList();
+    let a1 = capsuleA.getPivot1();
+    let a2 = capsuleA.getPivot2();
+    let b1 = capsuleB.getPivot1();
+    let b2 = capsuleB.getPivot2();
+    let ra = capsuleA.getRadius();
+    let rb = capsuleB.getRadius();
+    let closest = CollisionGeometry.segmentSegmentClosest(a1, a2, b1, b2);
+    let ca = closest.get(0);
+    let cb = closest.get(1);
+    let dst = ca.dist(cb);
+    if (dst>ra+rb+error) {
+      return Collections.emptyList();
+    }
+    let cross = capsuleA.getDir().cross(capsuleB.getDir());
+    let parallel = cross.sqrMag()<parallelError;
+    let fallbackNormal = CapsuleCapsuleCollisions.getFallbackNormal(capsuleA, capsuleB, cross, parallel);
+    if (parallel&&capsuleA.getPivotDst()>CollisionGeometry.EPSILON) {
+      let tb1 = CollisionGeometry.lineProjectedDst(a1, capsuleA.getDir(), b1);
+      let tb2 = CollisionGeometry.lineProjectedDst(a1, capsuleA.getDir(), b2);
+      let lo = FMath.max(0, FMath.min(tb1, tb2));
+      let hi = FMath.min(capsuleA.getPivotDst(), FMath.max(tb1, tb2));
+      if (hi-lo>error) {
+        let res = new ArrayList();
+        let pa1 = a1.addScaled(capsuleA.getDir(), lo);
+        let pa2 = a1.addScaled(capsuleA.getDir(), hi);
+        let cp1 = CollisionGeometry.roundedContact(pa1, ra, CollisionGeometry.lineSegmentClosest(b1, b2, pa1), rb, fallbackNormal);
+        let cp2 = CollisionGeometry.roundedContact(pa2, ra, CollisionGeometry.lineSegmentClosest(b1, b2, pa2), rb, fallbackNormal);
+        if (cp1.getDepth()>=-error) {
+          res.add(cp1);
+        }
+        if (cp2.getDepth()>=-error) {
+          res.add(cp2);
+        }
+        if (!res.isEmpty()) {
+          return res;
+        }
       }
-      let cut = capsuleA.getRadius()+capsuleB.getRadius()+error;
-      if (dst1>cut&&dst2>cut&&dst3>cut&&dst4>cut) {
-        return Collections.emptyList();
-      }
-      let res = new ArrayList();
-      if (dst1<=cut) {
-        let cn = capsuleB.getPivot1().sub(p1).normalize();
-        let d = capsuleA.getRadius()+capsuleB.getRadius()-dst1;
-        let posA = p1.addScaled(cn, capsuleA.getRadius());
-        let posB = capsuleB.getPivot1().addScaled(cn, -capsuleB.getRadius());
-        res.add(ContactPoint.create(posA, posB, cn, d));
-      }
-      if (dst2<=cut) {
-        let cn = capsuleB.getPivot2().sub(p2).normalize();
-        let d = capsuleA.getRadius()+capsuleB.getRadius()-dst2;
-        let posA = p2.addScaled(cn, capsuleA.getRadius());
-        let posB = capsuleB.getPivot2().addScaled(cn, -capsuleB.getRadius());
-        res.add(ContactPoint.create(posA, posB, cn, d));
-      }
-      if (dst3<=cut) {
-        let cn = p3.sub(capsuleA.getPivot1()).normalize();
-        let d = capsuleA.getRadius()+capsuleB.getRadius()-dst3;
-        let posA = capsuleA.getPivot1().addScaled(cn, capsuleA.getRadius());
-        let posB = p3.addScaled(cn, -capsuleB.getRadius());
-        res.add(ContactPoint.create(posA, posB, cn, d));
-      }
-      if (dst4<=cut) {
-        let cn = p4.sub(capsuleA.getPivot2()).normalize();
-        let d = capsuleA.getRadius()+capsuleB.getRadius()-dst4;
-        let posA = capsuleA.getPivot2().addScaled(cn, capsuleA.getRadius());
-        let posB = p4.addScaled(cn, -capsuleB.getRadius());
-        res.add(ContactPoint.create(posA, posB, cn, d));
-      }
-      return res;
+    }
+    return Collections.singletonList(CollisionGeometry.roundedContact(ca, ra, cb, rb, fallbackNormal));
+  }
+
+  static getFallbackNormal(capsuleA, capsuleB, cross, parallel) {
+    let centerDiff = capsuleB.getPivot1().add(capsuleB.getPivot2()).sub(capsuleA.getPivot1().add(capsuleA.getPivot2())).scale(0.5);
+    let res = null;
+    if (parallel) {
+      let perp = centerDiff.addScaled(capsuleA.getDir(), -centerDiff.dot(capsuleA.getDir()));
+      res = perp.sqrMag()>CollisionGeometry.EPSILON*CollisionGeometry.EPSILON?perp.normalize():CollisionGeometry.perpendicular(capsuleA.getDir());
     }
     else {
-      n = n.normalize();
-      let n1 = capsuleA.getDir().cross(n);
-      let n2 = capsuleB.getDir().cross(n);
-      let t1 = capsuleB.getPivot1().sub(capsuleA.getPivot1()).dot(n2)/capsuleA.getDir().dot(n2);
-      let t2 = capsuleA.getPivot1().sub(capsuleB.getPivot1()).dot(n1)/capsuleB.getDir().dot(n1);
-      let p1 = capsuleA.getPivot1().add(capsuleA.getDir().scale(t1));
-      let p2 = capsuleB.getPivot1().add(capsuleB.getDir().scale(t2));
-      if (t1<0||t1>capsuleA.getPivotDst()) {
-        t1 = FMath.clamp(t1, 0, capsuleA.getPivotDst());
-        p1 = capsuleA.getPivot1().add(capsuleA.getDir().scale(t1));
-        t2 = CollisionGeometry.lineProjectedDst(capsuleB.getPivot1(), capsuleB.getDir(), p1);
-        p2 = capsuleB.getPivot1().add(capsuleB.getDir().scale(t2));
-      }
-      if (t2<0||t2>capsuleB.getPivotDst()) {
-        t2 = FMath.clamp(t2, 0, capsuleB.getPivotDst());
-        p2 = capsuleB.getPivot1().add(capsuleB.getDir().scale(t2));
-        t1 = FMath.clamp(CollisionGeometry.lineProjectedDst(capsuleA.getPivot1(), capsuleA.getDir(), p2), 0, capsuleA.getPivotDst());
-        p1 = capsuleA.getPivot1().add(capsuleA.getDir().scale(t1));
-      }
-      let dst = p1.dist(p2);
-      if (dst<error) {
-        return Collections.emptyList();
-      }
-      if (dst>capsuleA.getRadius()+capsuleB.getRadius()+error) {
-        return Collections.emptyList();
-      }
-      let r1 = capsuleA.getRadius();
-      let r2 = capsuleB.getRadius();
-      let inter = r1/(r1+r2);
-      let normal = p2.sub(p1).normalize();
-      let d = capsuleA.getRadius()+capsuleB.getRadius()-dst;
-      let posA = p1.addScaled(normal, capsuleA.getRadius());
-      let posB = p2.addScaled(normal, -capsuleB.getRadius());
-      return Collections.singletonList(ContactPoint.create(posA, posB, normal, d));
+      res = cross.normalize();
     }
+    if (res.dot(centerDiff)<0) {
+      res = res.scale(-1);
+    }
+    return res;
   }
 
 }
 classRegistry.CapsuleCapsuleCollisions = CapsuleCapsuleCollisions;
-class BoxSphereCollisions {
+class ConvexSphereCollisions {
   constructor() {
   }
 
   getClass() {
-    return "BoxSphereCollisions";
+    return "ConvexSphereCollisions";
   }
 
-  static isCollision(box, sphere, error) {
-    let closest = box.closestPoint(sphere.getPos());
-    let sub = closest.sub(sphere.getPos());
-    if (sub.mag()<error) {
+  static isCollision(convex, sphere, error) {
+    let closest = convex.closestPoint(sphere.getPos());
+    return closest.dist(sphere.getPos())<=sphere.getRadius()+error;
+  }
+
+  static getContactPoints(convex, sphere, error) {
+    let center = sphere.getPos();
+    let radius = sphere.getRadius();
+    let closest = convex.closestPoint(center);
+    let sub = center.sub(closest);
+    let dst = sub.mag();
+    if (dst<=CollisionGeometry.EPSILON) {
+      let face = convex.maxDistanceFace(center);
+      let n = convex.getFaceNormals().get(face);
+      let s = convex.faceDistance(face, center);
+      return Collections.singletonList(ContactPoint.create(center.addScaled(n, -s), center.addScaled(n, -radius), n, radius-s));
+    }
+    if (dst>radius+error) {
+      return Collections.emptyList();
+    }
+    let n = sub.scale(1/dst);
+    return Collections.singletonList(ContactPoint.create(closest, center.addScaled(n, -radius), n, radius-dst));
+  }
+
+}
+classRegistry.ConvexSphereCollisions = ConvexSphereCollisions;
+class ConvexCapsuleCollisions {
+  static FACE_ALIGNMENT_THRESHOLD = 0.999;
+  static RELATIVE_TOLERANCE = 0.05;
+  constructor() {
+  }
+
+  getClass() {
+    return "ConvexCapsuleCollisions";
+  }
+
+  static isCollision(convex, capsule, error, parallelError) {
+    if (ConvexCapsuleCollisions.isSegmentIntersecting(convex, capsule.getPivot1(), capsule.getPivot2())) {
       return true;
     }
-    let dst = sub.mag();
-    if (dst>sphere.getRadius()+error) {
+    let closest = ConvexCapsuleCollisions.closestPair(convex, capsule.getPivot1(), capsule.getPivot2());
+    return closest.get(0).dist(closest.get(1))<=capsule.getRadius()+error;
+  }
+
+  static getContactPoints(convex, capsule, error, parallelError) {
+    let p1 = capsule.getPivot1();
+    let p2 = capsule.getPivot2();
+    let radius = capsule.getRadius();
+    if (!ConvexCapsuleCollisions.isSegmentIntersecting(convex, p1, p2)) {
+      let closest = ConvexCapsuleCollisions.closestPair(convex, p1, p2);
+      let onConvex = closest.get(0);
+      let onSegment = closest.get(1);
+      let dst = onConvex.dist(onSegment);
+      if (dst>radius+error) {
+        return Collections.emptyList();
+      }
+      if (dst>CollisionGeometry.EPSILON) {
+        let n = onSegment.sub(onConvex).scale(1/dst);
+        let face = ConvexCapsuleCollisions.mostAlignedFace(convex, n);
+        if (convex.getFaceNormals().get(face).dot(n)>=ConvexCapsuleCollisions.FACE_ALIGNMENT_THRESHOLD&&ConvexCapsuleCollisions.isParallelToFace(convex, face, capsule, parallelError)) {
+          let res = ConvexCapsuleCollisions.faceContacts(convex, face, capsule, error);
+          if (res.size()==2) {
+            return res;
+          }
+        }
+        return Collections.singletonList(ContactPoint.create(onConvex, onSegment.addScaled(n, -radius), n, radius-dst));
+      }
+    }
+    return ConvexCapsuleCollisions.getDeepContactPoints(convex, capsule, error, parallelError);
+  }
+
+  static getDeepContactPoints(convex, capsule, error, parallelError) {
+    let p1 = capsule.getPivot1();
+    let p2 = capsule.getPivot2();
+    let radius = capsule.getRadius();
+    let bestFace = -1;
+    let bestFaceSep = Float.NEGATIVE_INFINITY;
+    for (let i = 0; i<convex.getFaceNormals().size(); ++i) {
+      let n = convex.getFaceNormals().get(i);
+      let offset = convex.getFaceOffsets().get(i);
+      let sep = FMath.min(n.dot(p1), n.dot(p2))-radius-offset;
+      if (sep>bestFaceSep) {
+        bestFaceSep = sep;
+        bestFace = i;
+      }
+    }
+    let bestAxis = null;
+    let bestEdgeDir = -1;
+    let bestAxisSep = Float.NEGATIVE_INFINITY;
+    for (let i = 0; i<convex.getFaceNormals().size(); ++i) {
+      let n = convex.getFaceNormals().get(i).scale(-1);
+      let sep = ConvexCapsuleCollisions.axisSeparation(convex, capsule, n);
+      if (sep>bestAxisSep) {
+        bestAxisSep = sep;
+        bestAxis = n;
+        bestEdgeDir = -1;
+      }
+    }
+    for (let i = 0; i<convex.getEdgeDirs().size(); ++i) {
+      let cross = capsule.getDir().cross(convex.getEdgeDirs().get(i));
+      if (cross.sqrMag()<parallelError) {
+        continue;
+      }
+      let n = cross.normalize();
+      let sep = ConvexCapsuleCollisions.axisSeparation(convex, capsule, n);
+      if (sep>bestAxisSep) {
+        bestAxisSep = sep;
+        bestAxis = n;
+        bestEdgeDir = i;
+      }
+      sep = ConvexCapsuleCollisions.axisSeparation(convex, capsule, n.scale(-1));
+      if (sep>bestAxisSep) {
+        bestAxisSep = sep;
+        bestAxis = n.scale(-1);
+        bestEdgeDir = i;
+      }
+    }
+    if (bestAxis==null||bestAxisSep<=bestFaceSep+FMath.max(0.1*error, ConvexCapsuleCollisions.RELATIVE_TOLERANCE*FMath.abs(bestFaceSep))) {
+      let n = convex.getFaceNormals().get(bestFace);
+      let cps = ConvexCapsuleCollisions.faceContacts(convex, bestFace, capsule, error);
+      if (cps.size()==2&&ConvexCapsuleCollisions.isParallelToFace(convex, bestFace, capsule, parallelError)) {
+        return cps;
+      }
+      if (!cps.isEmpty()) {
+        let deepest = cps.get(0);
+        for (let cp of cps) {
+          if (cp.getDepth()>deepest.getDepth()) {
+            deepest = cp;
+          }
+        }
+        return Collections.singletonList(deepest);
+      }
+      return Collections.singletonList(ConvexCapsuleCollisions.supportContact(convex, capsule, n));
+    }
+    if (bestEdgeDir!=-1) {
+      let edge = ConvexCapsuleCollisions.supportEdge(convex, bestEdgeDir, bestAxis);
+      let ia = edge.get(0);
+      let ib = edge.get(1);
+      let closest = CollisionGeometry.segmentSegmentClosest(convex.getVertices().get(ia), convex.getVertices().get(ib), p1, p2);
+      let posA = closest.get(0);
+      let posB = closest.get(1).addScaled(bestAxis, -radius);
+      return Collections.singletonList(ContactPoint.create(posA, posB, bestAxis, posA.sub(posB).dot(bestAxis)));
+    }
+    return Collections.singletonList(ConvexCapsuleCollisions.supportContact(convex, capsule, bestAxis));
+  }
+
+  static axisSeparation(convex, capsule, n) {
+    let maxA = convex.projectToNormal(n).max();
+    let minB = FMath.min(n.dot(capsule.getPivot1()), n.dot(capsule.getPivot2()))-capsule.getRadius();
+    return minB-maxA;
+  }
+
+  static supportContact(convex, capsule, n) {
+    let posA = convex.support(n);
+    let q = n.dot(capsule.getPivot1())<=n.dot(capsule.getPivot2())?capsule.getPivot1():capsule.getPivot2();
+    let posB = q.addScaled(n, -capsule.getRadius());
+    return ContactPoint.create(posA, posB, n, posA.sub(posB).dot(n));
+  }
+
+  static supportEdge(convex, edgeDir, n) {
+    let res = null;
+    let best = Float.NEGATIVE_INFINITY;
+    for (let i = 0; i<convex.getEdges().size(); ++i) {
+      let dirIdx = convex.getHull().getEdgeDirIdxs().get(i);
+      if (dirIdx!=edgeDir) {
+        continue;
+      }
+      let edge = convex.getEdges().get(i);
+      let ia = edge.get(0);
+      let ib = edge.get(1);
+      let d = FMath.min(n.dot(convex.getVertices().get(ia)), n.dot(convex.getVertices().get(ib)));
+      if (d>best) {
+        best = d;
+        res = edge;
+      }
+    }
+    return res;
+  }
+
+  static faceContacts(convex, face, capsule, error) {
+    let n = convex.getFaceNormals().get(face);
+    let segment = capsule.getPivotDst()>CollisionGeometry.EPSILON?Dut.list(capsule.getPivot1(), capsule.getPivot2()):Dut.list(capsule.getPivot1());
+    let faceVerts = convex.getFaceVertices(face);
+    for (let i = 0; i<faceVerts.size(); ++i) {
+      let a = faceVerts.get(i);
+      let b = faceVerts.get((i+1)%faceVerts.size());
+      let sideNormal = b.sub(a).crossAndNormalize(n);
+      segment = CollisionGeometry.clipPolygon(segment, sideNormal, sideNormal.dot(a));
+    }
+    let res = new ArrayList();
+    for (let q of segment) {
+      let s = convex.faceDistance(face, q);
+      let depth = capsule.getRadius()-s;
+      if (depth>=-error) {
+        res.add(ContactPoint.create(q.addScaled(n, -s), q.addScaled(n, -capsule.getRadius()), n, depth));
+      }
+    }
+    if (res.size()==2&&res.get(0).getPosB().dist(res.get(1).getPosB())<=error) {
+      return Collections.singletonList(res.get(0));
+    }
+    return res;
+  }
+
+  static isParallelToFace(convex, face, capsule, parallelError) {
+    if (capsule.getPivotDst()<=CollisionGeometry.EPSILON) {
       return false;
+    }
+    let d = convex.getFaceNormals().get(face).dot(capsule.getDir());
+    return d*d<parallelError;
+  }
+
+  static mostAlignedFace(convex, n) {
+    let res = 0;
+    let best = convex.getFaceNormals().get(0).dot(n);
+    for (let i = 1; i<convex.getFaceNormals().size(); ++i) {
+      let d = convex.getFaceNormals().get(i).dot(n);
+      if (d>best) {
+        best = d;
+        res = i;
+      }
+    }
+    return res;
+  }
+
+  static isSegmentIntersecting(convex, p1, p2) {
+    let d = p2.sub(p1);
+    let t0 = 0;
+    let t1 = 1;
+    for (let i = 0; i<convex.getFaceNormals().size(); ++i) {
+      let n = convex.getFaceNormals().get(i);
+      let offset = convex.getFaceOffsets().get(i);
+      let num = offset-n.dot(p1);
+      let denom = n.dot(d);
+      if (FMath.abs(denom)<=CollisionGeometry.EPSILON) {
+        if (num<-CollisionGeometry.EPSILON) {
+          return false;
+        }
+      }
+      else {
+        let t = num/denom;
+        if (denom>0) {
+          t1 = FMath.min(t1, t);
+        }
+        else {
+          t0 = FMath.max(t0, t);
+        }
+        if (t0>t1) {
+          return false;
+        }
+      }
     }
     return true;
   }
 
-  static getContactPoints(box, sphere, error) {
-    let closest = box.closestPoint(sphere.getPos());
-    let sub = sphere.getPos().sub(closest);
-    let dst = sub.mag();
-    if (sub.mag()<error) {
-      let d = sphere.getPos().sub(box.getPos());
-      let dx = d.dot(box.getUx());
-      let dy = d.dot(box.getUy());
-      let dz = d.dot(box.getUz());
-      let dxp = box.getEx()-dx;
-      let dxm = box.getEx()+dx;
-      let dyp = box.getEy()-dy;
-      let dym = box.getEy()+dy;
-      let dzp = box.getEz()-dz;
-      let dzm = box.getEz()+dz;
-      let min = dxp;
-      let n = box.getUx();
-      if (dxm<min) {
-        min = dxm;
-        n = box.getUx().scale(-1);
-      }
-      if (dyp<min) {
-        min = dyp;
-        n = box.getUy();
-      }
-      if (dym<min) {
-        min = dym;
-        n = box.getUy().scale(-1);
-      }
-      if (dzp<min) {
-        min = dzp;
-        n = box.getUz();
-      }
-      if (dzm<min) {
-        min = dzm;
-        n = box.getUz().scale(-1);
-      }
-      return Collections.singletonList(ContactPoint.create(closest.addScaled(n, min), sphere.getPos().addScaled(n, -sphere.getRadius()), n, sphere.getRadius()+min));
+  static closestPair(convex, p1, p2) {
+    let c1 = convex.closestPoint(p1);
+    let res = Dut.list(c1, p1);
+    let best = c1.sqrDist(p1);
+    let c2 = convex.closestPoint(p2);
+    let d2 = c2.sqrDist(p2);
+    if (d2<best) {
+      best = d2;
+      res = Dut.list(c2, p2);
     }
-    if (dst>sphere.getRadius()+error) {
-      return Collections.emptyList();
+    for (let edge of convex.getEdges()) {
+      let ia = edge.get(0);
+      let ib = edge.get(1);
+      let pair = CollisionGeometry.segmentSegmentClosest(convex.getVertices().get(ia), convex.getVertices().get(ib), p1, p2);
+      let d = pair.get(0).sqrDist(pair.get(1));
+      if (d<best) {
+        best = d;
+        res = pair;
+      }
     }
-    let normal = sub.normalize();
-    return Collections.singletonList(ContactPoint.create(closest, sphere.getPos().addScaled(normal, -sphere.getRadius()), normal, sphere.getRadius()-dst));
-  }
-
-}
-classRegistry.BoxSphereCollisions = BoxSphereCollisions;
-class BoxCapsuleCollisions {
-  constructor() {
-  }
-
-  getClass() {
-    return "BoxCapsuleCollisions";
-  }
-
-  static isCollision(box, capsule, error, parallelError) {
-    return !(BoxCapsuleCollisions.getContactPoints(box, capsule, error, parallelError).isEmpty());
-  }
-
-  static getContactPoints(box, capsule, error, parallelError) {
-    let res = new ArrayList();
-    let closest = null;
-    let sub = null;
-    let dst = 0;
-    closest = box.closestPoint(capsule.getPivot1());
-    sub = capsule.getPivot1().sub(closest);
-    dst = sub.mag();
-    if (dst>error&&dst<=capsule.getRadius()+error) {
-      let n = sub.normalize();
-      res.add(ContactPoint.create(closest, capsule.getPivot1().addScaled(n, -capsule.getRadius()), n, capsule.getRadius()-dst));
-    }
-    closest = box.closestPoint(capsule.getPivot2());
-    sub = capsule.getPivot2().sub(closest);
-    dst = sub.mag();
-    if (dst>error&&dst<=capsule.getRadius()+error) {
-      let n = sub.normalize();
-      res.add(ContactPoint.create(closest, capsule.getPivot2().addScaled(n, -capsule.getRadius()), n, capsule.getRadius()-dst));
-    }
-    BoxCapsuleCollisions.insertEdgeContact(box.getPos(), box.getPoint1(), box.getPoint2(), capsule, res, error, parallelError);
-    BoxCapsuleCollisions.insertEdgeContact(box.getPos(), box.getPoint2(), box.getPoint3(), capsule, res, error, parallelError);
-    BoxCapsuleCollisions.insertEdgeContact(box.getPos(), box.getPoint3(), box.getPoint4(), capsule, res, error, parallelError);
-    BoxCapsuleCollisions.insertEdgeContact(box.getPos(), box.getPoint4(), box.getPoint1(), capsule, res, error, parallelError);
-    BoxCapsuleCollisions.insertEdgeContact(box.getPos(), box.getPoint5(), box.getPoint6(), capsule, res, error, parallelError);
-    BoxCapsuleCollisions.insertEdgeContact(box.getPos(), box.getPoint6(), box.getPoint7(), capsule, res, error, parallelError);
-    BoxCapsuleCollisions.insertEdgeContact(box.getPos(), box.getPoint7(), box.getPoint8(), capsule, res, error, parallelError);
-    BoxCapsuleCollisions.insertEdgeContact(box.getPos(), box.getPoint8(), box.getPoint5(), capsule, res, error, parallelError);
-    BoxCapsuleCollisions.insertEdgeContact(box.getPos(), box.getPoint1(), box.getPoint5(), capsule, res, error, parallelError);
-    BoxCapsuleCollisions.insertEdgeContact(box.getPos(), box.getPoint2(), box.getPoint8(), capsule, res, error, parallelError);
-    BoxCapsuleCollisions.insertEdgeContact(box.getPos(), box.getPoint3(), box.getPoint7(), capsule, res, error, parallelError);
-    BoxCapsuleCollisions.insertEdgeContact(box.getPos(), box.getPoint4(), box.getPoint6(), capsule, res, error, parallelError);
     return res;
   }
 
-  static insertEdgeContact(boxPos, boxEdgeA, boxEdgeB, cap, outBuf, error, parallelError) {
-    let c = CollisionGeometry.edgeEdgeContactPoint(boxPos, boxEdgeA, boxEdgeB, cap.getPivot1(), cap.getPivot2(), cap.getRadius(), error, cap.getRadius(), parallelError);
-    if (c!=null) {
-      outBuf.add(c);
-    }
-  }
-
 }
-classRegistry.BoxCapsuleCollisions = BoxCapsuleCollisions;
-class BoxBoxSat {
-  depth = Float.POSITIVE_INFINITY;
-  normal = null;
+classRegistry.ConvexCapsuleCollisions = ConvexCapsuleCollisions;
+class ConvexConvexSat {
+  faceSepA = Float.NEGATIVE_INFINITY;
+  faceIdxA = -1;
+  faceSepB = Float.NEGATIVE_INFINITY;
+  faceIdxB = -1;
+  edgeSep = Float.NEGATIVE_INFINITY;
+  edgeAxis = null;
+  edgeIdxA = -1;
+  edgeIdxB = -1;
+  separated = false;
   constructor() {
   }
 
   getClass() {
-    return "BoxBoxSat";
+    return "ConvexConvexSat";
+  }
+
+  getFaceSepA() {
+    return this.faceSepA;
+  }
+
+  getFaceIdxA() {
+    return this.faceIdxA;
+  }
+
+  getFaceSepB() {
+    return this.faceSepB;
+  }
+
+  getFaceIdxB() {
+    return this.faceIdxB;
+  }
+
+  getEdgeSep() {
+    return this.edgeSep;
+  }
+
+  getEdgeAxis() {
+    return this.edgeAxis;
+  }
+
+  getEdgeIdxA() {
+    return this.edgeIdxA;
+  }
+
+  getEdgeIdxB() {
+    return this.edgeIdxB;
+  }
+
+  isSeparated() {
+    return this.separated;
   }
 
   isCollision() {
-    return this.normal!=null;
+    return !this.separated;
   }
 
-  getNormal() {
-    return this.normal;
+  getMaxSep() {
+    return FMath.max(FMath.max(this.faceSepA, this.faceSepB), this.edgeSep);
   }
 
-  getDepth() {
-    return this.depth;
-  }
-
-  calculateSat(v1, v2, error, crossError) {
-    let testedDir = null;
-    testedDir = v1.getUx();
-    if (this.testSatAxis(v1, v2, testedDir, error)) {
-      this.normal = null;
+  test(a, b, error, crossError) {
+    for (let i = 0; i<a.getFaceNormals().size(); ++i) {
+      let offset = a.getFaceOffsets().get(i);
+      let sep = b.projectToNormal(a.getFaceNormals().get(i)).min()-offset;
+      if (sep>this.faceSepA) {
+        this.faceSepA = sep;
+        this.faceIdxA = i;
+      }
+    }
+    if (this.faceSepA>error) {
+      this.separated = true;
       return ;
     }
-    testedDir = v1.getUy();
-    if (this.testSatAxis(v1, v2, testedDir, error)) {
-      this.normal = null;
+    for (let i = 0; i<b.getFaceNormals().size(); ++i) {
+      let offset = b.getFaceOffsets().get(i);
+      let sep = a.projectToNormal(b.getFaceNormals().get(i)).min()-offset;
+      if (sep>this.faceSepB) {
+        this.faceSepB = sep;
+        this.faceIdxB = i;
+      }
+    }
+    if (this.faceSepB>error) {
+      this.separated = true;
       return ;
     }
-    testedDir = v1.getUz();
-    if (this.testSatAxis(v1, v2, testedDir, error)) {
-      this.normal = null;
-      return ;
+    let edgesA = a.getEdges();
+    let edgesB = b.getEdges();
+    let edgeFacesA = a.getHull().getEdgeFaces();
+    let edgeFacesB = b.getHull().getEdgeFaces();
+    let edgeDirIdxsA = a.getHull().getEdgeDirIdxs();
+    let edgeDirIdxsB = b.getHull().getEdgeDirIdxs();
+    let negNormalsB = new ArrayList(b.getFaceNormals().size());
+    for (let n of b.getFaceNormals()) {
+      negNormalsB.add(n.scale(-1));
     }
-    testedDir = v2.getUx();
-    if (this.testSatAxis(v1, v2, testedDir, error)) {
-      this.normal = null;
-      return ;
-    }
-    testedDir = v2.getUy();
-    if (this.testSatAxis(v1, v2, testedDir, error)) {
-      this.normal = null;
-      return ;
-    }
-    testedDir = v2.getUz();
-    if (this.testSatAxis(v1, v2, testedDir, error)) {
-      this.normal = null;
-      return ;
-    }
-    testedDir = v1.getUx().cross(v2.getUx());
-    if (testedDir.mag()>crossError) {
-      testedDir = testedDir.normalize();
-      if (this.testSatAxis(v1, v2, testedDir, error)) {
-        this.normal = null;
-        return ;
-      }
-    }
-    testedDir = v1.getUx().cross(v2.getUy());
-    if (testedDir.mag()>crossError) {
-      testedDir = testedDir.normalize();
-      if (this.testSatAxis(v1, v2, testedDir, error)) {
-        this.normal = null;
-        return ;
-      }
-    }
-    testedDir = v1.getUx().cross(v2.getUz());
-    if (testedDir.mag()>crossError) {
-      testedDir = testedDir.normalize();
-      if (this.testSatAxis(v1, v2, testedDir, error)) {
-        this.normal = null;
-        return ;
-      }
-    }
-    testedDir = v1.getUy().cross(v2.getUx());
-    if (testedDir.mag()>crossError) {
-      testedDir = testedDir.normalize();
-      if (this.testSatAxis(v1, v2, testedDir, error)) {
-        this.normal = null;
-        return ;
-      }
-    }
-    testedDir = v1.getUy().cross(v2.getUy());
-    if (testedDir.mag()>crossError) {
-      testedDir = testedDir.normalize();
-      if (this.testSatAxis(v1, v2, testedDir, error)) {
-        this.normal = null;
-        return ;
-      }
-    }
-    testedDir = v1.getUy().cross(v2.getUz());
-    if (testedDir.mag()>crossError) {
-      testedDir = testedDir.normalize();
-      if (this.testSatAxis(v1, v2, testedDir, error)) {
-        this.normal = null;
-        return ;
-      }
-    }
-    testedDir = v1.getUz().cross(v2.getUx());
-    if (testedDir.mag()>crossError) {
-      testedDir = testedDir.normalize();
-      if (this.testSatAxis(v1, v2, testedDir, error)) {
-        this.normal = null;
-        return ;
-      }
-    }
-    testedDir = v1.getUz().cross(v2.getUy());
-    if (testedDir.mag()>crossError) {
-      testedDir = testedDir.normalize();
-      if (this.testSatAxis(v1, v2, testedDir, error)) {
-        this.normal = null;
-        return ;
-      }
-    }
-    testedDir = v1.getUz().cross(v2.getUz());
-    if (testedDir.mag()>crossError) {
-      testedDir = testedDir.normalize();
-      if (this.testSatAxis(v1, v2, testedDir, error)) {
-        this.normal = null;
-        return ;
+    for (let i = 0; i<edgesA.size(); ++i) {
+      let ua = edgeFacesA.get(i).get(0);
+      let va = edgeFacesA.get(i).get(1);
+      let uA = a.getFaceNormals().get(ua);
+      let vA = a.getFaceNormals().get(va);
+      let vAxuA = vA.cross(uA);
+      let dirIdxA = edgeDirIdxsA.get(i);
+      let dirA = a.getEdgeDirs().get(dirIdxA);
+      let pa = edgesA.get(i).get(0);
+      let pA = a.getVertices().get(pa);
+      for (let j = 0; j<edgesB.size(); ++j) {
+        let ub = edgeFacesB.get(j).get(0);
+        let vb = edgeFacesB.get(j).get(1);
+        if (!ConvexConvexSat.isMinkowskiFace(uA, vA, vAxuA, negNormalsB.get(ub), negNormalsB.get(vb))) {
+          continue;
+        }
+        let dirIdxB = edgeDirIdxsB.get(j);
+        let cross = dirA.cross(b.getEdgeDirs().get(dirIdxB));
+        if (cross.sqrMag()<crossError) {
+          continue;
+        }
+        let axis = cross.normalize();
+        if (axis.dot(pA.sub(a.getCenter()))<0) {
+          axis = axis.scale(-1);
+        }
+        let pb = edgesB.get(j).get(0);
+        let sep = axis.dot(b.getVertices().get(pb).sub(pA));
+        if (sep>this.edgeSep) {
+          this.edgeSep = sep;
+          this.edgeAxis = axis;
+          this.edgeIdxA = i;
+          this.edgeIdxB = j;
+        }
+        if (sep>error) {
+          this.separated = true;
+          return ;
+        }
       }
     }
   }
 
-  testSatAxis(v1, v2, dir, error) {
-    let int1 = v1.projectToNormal(dir);
-    let int2 = v2.projectToNormal(dir);
-    let diff = this.totalLength(int1, int2)-this.sumLength(int1, int2);
-    if (diff>error) {
-      return true;
-    }
-    let d1 = int1.max()-int2.min();
-    let d2 = int2.max()-int1.min();
-    if (d1<=d2) {
-      if (d1<this.depth) {
-        this.depth = d1;
-        this.normal = dir;
-      }
-    }
-    else {
-      if (d2<this.depth) {
-        this.depth = d2;
-        this.normal = dir.scale(-1);
-      }
-    }
-    return false;
-  }
-
-  totalLength(int1, int2) {
-    return Math.max(int1.max(), int2.max())-Math.min(int1.min(), int2.min());
-  }
-
-  sumLength(int1, int2) {
-    return int1.length()+int2.length();
-  }
-
-  hashCode() {
-    return Reflections.hashCode(this);
-  }
-
-  equals(obj) {
-    return Reflections.equals(this, obj);
+  static isMinkowskiFace(a, b, bxa, c, d) {
+    let cba = c.dot(bxa);
+    let dba = d.dot(bxa);
+    let dxc = d.cross(c);
+    let adc = a.dot(dxc);
+    let bdc = b.dot(dxc);
+    return cba*dba<0&&adc*bdc<0&&cba*bdc>0;
   }
 
   toString() {
   }
 
-  static create(box1, box2, error, crossError) {
-    let res = new BoxBoxSat();
-    res.calculateSat(box1, box2, error, crossError);
+  static create(a, b, error, crossError) {
+    let res = new ConvexConvexSat();
+    res.test(a, b, error, crossError);
     return res;
   }
 
 }
-classRegistry.BoxBoxSat = BoxBoxSat;
-class BoxBoxCollisions {
+classRegistry.ConvexConvexSat = ConvexConvexSat;
+class ConvexConvexCollisions {
+  static FACE_RELATIVE_TOLERANCE = 0.02;
+  static EDGE_RELATIVE_TOLERANCE = 0.05;
   constructor() {
   }
 
   getClass() {
-    return "BoxBoxCollisions";
+    return "ConvexConvexCollisions";
   }
 
-  static isCollision(boxA, boxB, error, crossError) {
-    let sat = BoxBoxSat.create(boxA, boxB, error, crossError);
-    return sat.isCollision();
+  static isCollision(convexA, convexB, error, crossError) {
+    return ConvexConvexSat.create(convexA, convexB, error, crossError).isCollision();
   }
 
-  static getContactPoints(boxA, boxB, error, crossError) {
-    let sat = BoxBoxSat.create(boxA, boxB, error, crossError);
-    if (!sat.isCollision()) {
+  static getContactPoints(convexA, convexB, error, crossError) {
+    let sat = ConvexConvexSat.create(convexA, convexB, error, crossError);
+    if (sat.isSeparated()) {
       return Collections.emptyList();
     }
-    let res = new ArrayList();
-    if (boxA.collides(boxB.getPoint1(), error)) {
-      res.add(ContactPoint.create(boxB.getPoint1(), boxB.getPoint1(), sat.getNormal(), sat.getDepth()));
+    let absTolerance = 0.1*error;
+    let referenceA = sat.getFaceSepB()<=sat.getFaceSepA()+FMath.max(absTolerance, ConvexConvexCollisions.FACE_RELATIVE_TOLERANCE*FMath.abs(sat.getFaceSepA()));
+    let faceSep = referenceA?sat.getFaceSepA():sat.getFaceSepB();
+    if (sat.getEdgeAxis()!=null&&sat.getEdgeSep()>faceSep+FMath.max(absTolerance, ConvexConvexCollisions.EDGE_RELATIVE_TOLERANCE*FMath.abs(faceSep))) {
+      return Collections.singletonList(ConvexConvexCollisions.edgeContact(convexA, convexB, sat));
     }
-    if (boxA.collides(boxB.getPoint2(), error)) {
-      res.add(ContactPoint.create(boxB.getPoint2(), boxB.getPoint2(), sat.getNormal(), sat.getDepth()));
+    if (referenceA) {
+      return ConvexConvexCollisions.faceContacts(convexA, sat.getFaceIdxA(), convexB, error);
     }
-    if (boxA.collides(boxB.getPoint3(), error)) {
-      res.add(ContactPoint.create(boxB.getPoint3(), boxB.getPoint3(), sat.getNormal(), sat.getDepth()));
+    else {
+      let cps = ConvexConvexCollisions.faceContacts(convexB, sat.getFaceIdxB(), convexA, error);
+      let res = new ArrayList(cps.size());
+      for (let cp of cps) {
+        res.add(cp.swap());
+      }
+      return res;
     }
-    if (boxA.collides(boxB.getPoint4(), error)) {
-      res.add(ContactPoint.create(boxB.getPoint4(), boxB.getPoint4(), sat.getNormal(), sat.getDepth()));
-    }
-    if (boxA.collides(boxB.getPoint5(), error)) {
-      res.add(ContactPoint.create(boxB.getPoint5(), boxB.getPoint5(), sat.getNormal(), sat.getDepth()));
-    }
-    if (boxA.collides(boxB.getPoint6(), error)) {
-      res.add(ContactPoint.create(boxB.getPoint6(), boxB.getPoint6(), sat.getNormal(), sat.getDepth()));
-    }
-    if (boxA.collides(boxB.getPoint7(), error)) {
-      res.add(ContactPoint.create(boxB.getPoint7(), boxB.getPoint7(), sat.getNormal(), sat.getDepth()));
-    }
-    if (boxA.collides(boxB.getPoint8(), error)) {
-      res.add(ContactPoint.create(boxB.getPoint8(), boxB.getPoint8(), sat.getNormal(), sat.getDepth()));
-    }
-    if (boxB.collides(boxA.getPoint1(), error)) {
-      res.add(ContactPoint.create(boxA.getPoint1(), boxA.getPoint1(), sat.getNormal(), sat.getDepth()));
-    }
-    if (boxB.collides(boxA.getPoint2(), error)) {
-      res.add(ContactPoint.create(boxA.getPoint2(), boxA.getPoint2(), sat.getNormal(), sat.getDepth()));
-    }
-    if (boxB.collides(boxA.getPoint3(), error)) {
-      res.add(ContactPoint.create(boxA.getPoint3(), boxA.getPoint3(), sat.getNormal(), sat.getDepth()));
-    }
-    if (boxB.collides(boxA.getPoint4(), error)) {
-      res.add(ContactPoint.create(boxA.getPoint4(), boxA.getPoint4(), sat.getNormal(), sat.getDepth()));
-    }
-    if (boxB.collides(boxA.getPoint5(), error)) {
-      res.add(ContactPoint.create(boxA.getPoint5(), boxA.getPoint5(), sat.getNormal(), sat.getDepth()));
-    }
-    if (boxB.collides(boxA.getPoint6(), error)) {
-      res.add(ContactPoint.create(boxA.getPoint6(), boxA.getPoint6(), sat.getNormal(), sat.getDepth()));
-    }
-    if (boxB.collides(boxA.getPoint7(), error)) {
-      res.add(ContactPoint.create(boxA.getPoint7(), boxA.getPoint7(), sat.getNormal(), sat.getDepth()));
-    }
-    if (boxB.collides(boxA.getPoint8(), error)) {
-      res.add(ContactPoint.create(boxA.getPoint8(), boxA.getPoint8(), sat.getNormal(), sat.getDepth()));
-    }
-    let edges1 = BoxBoxCollisions.getEdges(boxA);
-    let edges2 = BoxBoxCollisions.getEdges(boxB);
-    for (let edge1 of edges1) {
-      for (let edge2 of edges2) {
-        let mid = BoxBoxCollisions.cross(edge1.get(0), edge1.get(1), edge2.get(0), edge2.get(1), error);
-        if (mid!=null&&boxA.collides(mid, error)&&boxB.collides(mid, error)) {
-          res.add(ContactPoint.create(mid, mid, sat.getNormal(), sat.getDepth()));
-        }
+  }
+
+  static faceContacts(ref, refFace, inc, error) {
+    let n = ref.getFaceNormals().get(refFace);
+    let refOffset = ref.getFaceOffsets().get(refFace);
+    let incFace = 0;
+    let best = inc.getFaceNormals().get(0).dot(n);
+    for (let i = 1; i<inc.getFaceNormals().size(); ++i) {
+      let d = inc.getFaceNormals().get(i).dot(n);
+      if (d<best) {
+        best = d;
+        incFace = i;
       }
     }
-    return res;
+    let polygon = inc.getFaceVertices(incFace);
+    let refVerts = ref.getFaceVertices(refFace);
+    for (let i = 0; i<refVerts.size()&&!polygon.isEmpty(); ++i) {
+      let a = refVerts.get(i);
+      let b = refVerts.get((i+1)%refVerts.size());
+      let sideNormal = b.sub(a).crossAndNormalize(n);
+      polygon = CollisionGeometry.clipPolygon(polygon, sideNormal, sideNormal.dot(a));
+    }
+    let res = new ArrayList();
+    let deepest = null;
+    for (let q of polygon) {
+      let s = n.dot(q)-refOffset;
+      let cp = ContactPoint.create(q.addScaled(n, -s), q, n, -s);
+      if (s<=error) {
+        res.add(cp);
+      }
+      if (deepest==null||cp.getDepth()>deepest.getDepth()) {
+        deepest = cp;
+      }
+    }
+    if (res.isEmpty()) {
+      if (deepest!=null) {
+        res.add(deepest);
+      }
+      else {
+        let posA = ref.support(n);
+        let posB = inc.support(n.scale(-1));
+        res.add(ContactPoint.create(posA, posB, n, posA.sub(posB).dot(n)));
+      }
+    }
+    return CollisionGeometry.reduceContactPoints(res);
   }
 
-  static getEdges(box) {
-    return Dut.list(Dut.list(box.getPoint1(), box.getPoint2()), Dut.list(box.getPoint2(), box.getPoint3()), Dut.list(box.getPoint3(), box.getPoint4()), Dut.list(box.getPoint4(), box.getPoint1()), Dut.list(box.getPoint5(), box.getPoint6()), Dut.list(box.getPoint6(), box.getPoint7()), Dut.list(box.getPoint7(), box.getPoint8()), Dut.list(box.getPoint8(), box.getPoint5()), Dut.list(box.getPoint1(), box.getPoint5()), Dut.list(box.getPoint2(), box.getPoint8()), Dut.list(box.getPoint3(), box.getPoint7()), Dut.list(box.getPoint4(), box.getPoint6()));
-  }
-
-  static cross(a1, a2, b1, b2, error) {
-    let da = a2.sub(a1).normalize();
-    let db = b2.sub(b1).normalize();
-    let n = da.cross(db);
-    if (n.sqrMag()<0.01) {
-      return null;
-    }
-    let na = da.cross(n);
-    let nb = db.cross(n);
-    let ca = a1.add(da.scale(b1.sub(a1).dot(nb)/da.dot(nb)));
-    let cb = b1.add(db.scale(a1.sub(b1).dot(na)/db.dot(na)));
-    if (ca.sqrDist(cb)>error*error) {
-      return null;
-    }
-    return ca.interpolate(cb, 0.5);
+  static edgeContact(convexA, convexB, sat) {
+    let n = sat.getEdgeAxis();
+    let edgeA = convexA.getEdges().get(sat.getEdgeIdxA());
+    let edgeB = convexB.getEdges().get(sat.getEdgeIdxB());
+    let a1 = edgeA.get(0);
+    let a2 = edgeA.get(1);
+    let b1 = edgeB.get(0);
+    let b2 = edgeB.get(1);
+    let closest = CollisionGeometry.segmentSegmentClosest(convexA.getVertices().get(a1), convexA.getVertices().get(a2), convexB.getVertices().get(b1), convexB.getVertices().get(b2));
+    let posA = closest.get(0);
+    let posB = closest.get(1);
+    return ContactPoint.create(posA, posB, n, posA.sub(posB).dot(n));
   }
 
 }
-classRegistry.BoxBoxCollisions = BoxBoxCollisions;
+classRegistry.ConvexConvexCollisions = ConvexConvexCollisions;
 class PrimitiveCollisionDetector {
   error;
   parallelError;
@@ -35434,20 +36314,20 @@ class PrimitiveCollisionDetector {
     else if (volumeA instanceof CollisionCapsule&&volumeB instanceof CollisionCapsule) {
       return CapsuleCapsuleCollisions.isCollision(volumeA, volumeB, this.error, this.parallelError);
     }
-    else if (volumeA instanceof CollisionBox&&volumeB instanceof CollisionSphere) {
-      return BoxSphereCollisions.isCollision(volumeA, volumeB, this.error);
+    else if (volumeA instanceof CollisionConvex&&volumeB instanceof CollisionSphere) {
+      return ConvexSphereCollisions.isCollision(volumeA, volumeB, this.error);
     }
-    else if (volumeA instanceof CollisionSphere&&volumeB instanceof CollisionBox) {
-      return BoxSphereCollisions.isCollision(volumeB, volumeA, this.error);
+    else if (volumeA instanceof CollisionSphere&&volumeB instanceof CollisionConvex) {
+      return ConvexSphereCollisions.isCollision(volumeB, volumeA, this.error);
     }
-    else if (volumeA instanceof CollisionBox&&volumeB instanceof CollisionCapsule) {
-      return BoxCapsuleCollisions.isCollision(volumeA, volumeB, this.error, this.parallelError);
+    else if (volumeA instanceof CollisionConvex&&volumeB instanceof CollisionCapsule) {
+      return ConvexCapsuleCollisions.isCollision(volumeA, volumeB, this.error, this.parallelError);
     }
-    else if (volumeA instanceof CollisionCapsule&&volumeB instanceof CollisionBox) {
-      return BoxCapsuleCollisions.isCollision(volumeB, volumeA, this.error, this.parallelError);
+    else if (volumeA instanceof CollisionCapsule&&volumeB instanceof CollisionConvex) {
+      return ConvexCapsuleCollisions.isCollision(volumeB, volumeA, this.error, this.parallelError);
     }
-    else if (volumeA instanceof CollisionBox&&volumeB instanceof CollisionBox) {
-      return BoxBoxCollisions.isCollision(volumeA, volumeB, this.error, this.crossError);
+    else if (volumeA instanceof CollisionConvex&&volumeB instanceof CollisionConvex) {
+      return ConvexConvexCollisions.isCollision(volumeA, volumeB, this.error, this.crossError);
     }
     else {
       throw new Error("unsupported volume classes, implement me");
@@ -35467,20 +36347,20 @@ class PrimitiveCollisionDetector {
     else if (volumeA instanceof CollisionCapsule&&volumeB instanceof CollisionCapsule) {
       return CapsuleCapsuleCollisions.getContactPoints(volumeA, volumeB, this.error, this.parallelError);
     }
-    else if (volumeA instanceof CollisionBox&&volumeB instanceof CollisionSphere) {
-      return BoxSphereCollisions.getContactPoints(volumeA, volumeB, this.error);
+    else if (volumeA instanceof CollisionConvex&&volumeB instanceof CollisionSphere) {
+      return ConvexSphereCollisions.getContactPoints(volumeA, volumeB, this.error);
     }
-    else if (volumeA instanceof CollisionSphere&&volumeB instanceof CollisionBox) {
-      return this.swapDirections(BoxSphereCollisions.getContactPoints(volumeB, volumeA, this.error));
+    else if (volumeA instanceof CollisionSphere&&volumeB instanceof CollisionConvex) {
+      return this.swapDirections(ConvexSphereCollisions.getContactPoints(volumeB, volumeA, this.error));
     }
-    else if (volumeA instanceof CollisionBox&&volumeB instanceof CollisionCapsule) {
-      return BoxCapsuleCollisions.getContactPoints(volumeA, volumeB, this.error, this.parallelError);
+    else if (volumeA instanceof CollisionConvex&&volumeB instanceof CollisionCapsule) {
+      return ConvexCapsuleCollisions.getContactPoints(volumeA, volumeB, this.error, this.parallelError);
     }
-    else if (volumeA instanceof CollisionCapsule&&volumeB instanceof CollisionBox) {
-      return this.swapDirections(BoxCapsuleCollisions.getContactPoints(volumeB, volumeA, this.error, this.parallelError));
+    else if (volumeA instanceof CollisionCapsule&&volumeB instanceof CollisionConvex) {
+      return this.swapDirections(ConvexCapsuleCollisions.getContactPoints(volumeB, volumeA, this.error, this.parallelError));
     }
-    else if (volumeA instanceof CollisionBox&&volumeB instanceof CollisionBox) {
-      return BoxBoxCollisions.getContactPoints(volumeA, volumeB, this.error, this.crossError);
+    else if (volumeA instanceof CollisionConvex&&volumeB instanceof CollisionConvex) {
+      return ConvexConvexCollisions.getContactPoints(volumeA, volumeB, this.error, this.crossError);
     }
     else {
       throw new Error("unsupported volume classes, implement me");
@@ -35527,6 +36407,45 @@ class Inertias {
 
   static cylinder(m, r, h) {
     return Mat33.create(m*h*h/12+m*r*r/4, 0, 0, 0, m*r*r/2, 0, 0, 0, m*h*h/12+m*r*r/4);
+  }
+
+  static convexHull(m, hull) {
+    let vol = 0;
+    let cxx = 0;
+    let cyy = 0;
+    let czz = 0;
+    let cxy = 0;
+    let cxz = 0;
+    let cyz = 0;
+    for (let face of hull.getFaces()) {
+      let i0 = face.getIndex(0);
+      let a = hull.getVertices().get(i0);
+      for (let i = 1; i<face.getNumIndices()-1; ++i) {
+        let i1 = face.getIndex(i);
+        let i2 = face.getIndex(i+1);
+        let b = hull.getVertices().get(i1);
+        let c = hull.getVertices().get(i2);
+        let det = a.dot(b.cross(c));
+        let sx = a.x()+b.x()+c.x();
+        let sy = a.y()+b.y()+c.y();
+        let sz = a.z()+b.z()+c.z();
+        vol = vol+det/6;
+        cxx = cxx+det*(a.x()*a.x()+b.x()*b.x()+c.x()*c.x()+sx*sx)/120;
+        cyy = cyy+det*(a.y()*a.y()+b.y()*b.y()+c.y()*c.y()+sy*sy)/120;
+        czz = czz+det*(a.z()*a.z()+b.z()*b.z()+c.z()*c.z()+sz*sz)/120;
+        cxy = cxy+det*(a.x()*a.y()+b.x()*b.y()+c.x()*c.y()+sx*sy)/120;
+        cxz = cxz+det*(a.x()*a.z()+b.x()*b.z()+c.x()*c.z()+sx*sz)/120;
+        cyz = cyz+det*(a.y()*a.z()+b.y()*b.z()+c.y()*c.z()+sy*sz)/120;
+      }
+    }
+    let k = m/vol;
+    cxx = cxx*k;
+    cyy = cyy*k;
+    czz = czz*k;
+    cxy = cxy*k;
+    cxz = cxz*k;
+    cyz = cyz*k;
+    return Mat33.create(cyy+czz, -cxy, -cxz, -cxy, cxx+czz, -cyz, -cxz, -cyz, cxx+cyy);
   }
 
   static toWorldCoords(local, rot) {
@@ -36563,8 +37482,7 @@ class RigidBodyWorld extends World {
       }
       if (!skyboxes.isEmpty()) {
         this.gDriver.clearBuffers(BufferId.DEPTH);
-        let scn = null;
-        scn = this.gDriver.startRenderer("SceneRenderer", SceneEnvironment.create(skyboxCamera, RigidBodyWorld.AMBIENT_LIGHTS));
+        let scn = this.gDriver.startRenderer("SceneRenderer", SceneEnvironment.create(skyboxCamera, RigidBodyWorld.AMBIENT_LIGHTS));
         for (let sb of skyboxes) {
           if (sb.isVisible()) {
             scn.render(sb.getModel(), Interpolation.ZERO, ArmaturePose.EMPTY, sb.getGlobalMat());
@@ -36589,7 +37507,9 @@ class RigidBodyWorld extends World {
       }
       scn.end();
       if (request.isDebugEnabled()) {
-        DebugRendering.renderDebug(this.gDriver, request, camera, this.collisionManager, this.actorTree, this.contacts);
+        let prend = this.gDriver.startRenderer("PrimitiveRenderer", BasicEnvironment.create(camera));
+        DebugRendering.renderDebug(prend, request, this.collisionManager, this.actorTree, this.contacts);
+        prend.end();
       }
     }
   }
@@ -37352,6 +38272,931 @@ classRegistry.Scene = Scene;
 // Transslates app specific code
 // -------------------------------------
 
+class MenuScreen extends TyracornScreen {
+  ui = null;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "MenuScreen";
+  }
+
+  move(drivers, screenManager, dt) {
+    let gDriver = drivers.getDriver("GraphicsDriver");
+    gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    this.ui.move(dt);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
+  }
+
+  load(drivers, screenManager, properties) {
+    let assets = drivers.getDriver("AssetManager");
+    return Dut.list(assets.resolveAsync(Path.of("asset:default.tap")), assets.resolveAsync(Path.of("asset:packages/ui")));
+  }
+
+  init(drivers, screenManager, properties) {
+    MenuUis.prepareScaledFonts(drivers);
+    this.ui = StretchUi.create(MenuUis.createUiSizeFnc()).setStyler(MenuUis.createDefaultStyler());
+    this.ui.addComponent(MenuUis.createTiledBg());
+    let panel916 = MenuUis.createPanel916();
+    this.ui.addComponent(panel916);
+    panel916.addComponent(MenuUis.createTitleScreenBg());
+    let basicTab = Tab.create();
+    let physicsTab = Tab.create();
+    let audioTab = Tab.create();
+    let fightingTab = Tab.create();
+    let tabs = TabContainer.create().setRegionFnc(UiRegionFncs.full()).addTab(basicTab).addTab(physicsTab).addTab(audioTab).addTab(fightingTab);
+    panel916.addComponent(tabs);
+    basicTab.addComponent(MenuUis.createOverlayPanel(4, 4, true));
+    basicTab.addComponent(MenuUis.createTitleLabel("Basic", 4));
+    basicTab.addComponent(MenuUis.createLeftMediumBtn("Cubes", 5, false, UiEventActions.showScreen(screenManager, new BasicDemo01())));
+    basicTab.addComponent(MenuUis.createRightMediumBtn("Animation", 5, false, UiEventActions.showScreen(screenManager, new BasicDemo11())));
+    basicTab.addComponent(MenuUis.createLeftMediumBtn("Lights", 6, false, UiEventActions.showScreen(screenManager, new BasicDemo12())));
+    basicTab.addComponent(MenuUis.createRightMediumBtn("Text", 6, false, UiEventActions.showScreen(screenManager, new BasicDemo13())));
+    basicTab.addComponent(MenuUis.createLeftMediumBtn("Video Texture", 7, false, UiEventActions.showScreen(screenManager, new BasicDemo14())));
+    physicsTab.addComponent(MenuUis.createOverlayPanel(4, 4, true));
+    physicsTab.addComponent(MenuUis.createTitleLabel("Physics", 4));
+    physicsTab.addComponent(MenuUis.createLeftMediumBtn("Rotation", 5, false, UiEventActions.showScreen(screenManager, new RigidBodyDemo01())));
+    physicsTab.addComponent(MenuUis.createRightMediumBtn("Spring", 5, false, UiEventActions.showScreen(screenManager, new RigidBodyDemo02())));
+    physicsTab.addComponent(MenuUis.createLeftMediumBtn("Rigid Bodies", 6, false, UiEventActions.showScreen(screenManager, new RigidBodyDemo03())));
+    physicsTab.addComponent(MenuUis.createRightMediumBtn("Character", 6, false, UiEventActions.showScreen(screenManager, new RigidBodyDemo04())));
+    physicsTab.addComponent(MenuUis.createLeftMediumBtn("Joints", 7, false, UiEventActions.showScreen(screenManager, new RigidBodyDemo06())));
+    physicsTab.addComponent(MenuUis.createRightMediumBtn("Car", 7, false, UiEventActions.showScreen(screenManager, new RigidBodyDemo08())));
+    audioTab.addComponent(MenuUis.createOverlayPanel(4, 4, true));
+    audioTab.addComponent(MenuUis.createTitleLabel("Audio", 4));
+    audioTab.addComponent(MenuUis.createLeftMediumBtn("Simple", 5, false, UiEventActions.showScreen(screenManager, new AudioDemo01())));
+    fightingTab.addComponent(MenuUis.createOverlayPanel(4, 4, true));
+    fightingTab.addComponent(MenuUis.createTitleLabel("Fighting", 4));
+    fightingTab.addComponent(MenuUis.createLeftMediumBtn("Combat 2D", 5, false, UiEventActions.showScreen(screenManager, new Combat2World01(0.5))));
+    panel916.addComponent(Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(MenuUis.createPreviousTabBtnRegionFnc(4)).setText("<").addOnClickAction(UiEventActions.previousTab(tabs)));
+    panel916.addComponent(Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(MenuUis.createNextTabBtnRegionFnc(4)).setText(">").addOnClickAction(UiEventActions.nextTab(tabs)));
+    if (drivers.getPlatform().isExitable()) {
+      panel916.addComponent(MenuUis.createMediumBtn("Exit", 9, false, UiEventActions.exitApp(screenManager)));
+    }
+    this.ui.subscribe(drivers);
+  }
+
+  leave(drivers) {
+    this.ui.unsubscribe(drivers);
+  }
+
+}
+classRegistry.MenuScreen = MenuScreen;
+class MenuUis {
+  static SLOT_HEIGHT = 120;
+  static BUTTON_HEIGHT = 100;
+  static PADDING_LEFT_RIGHT = 50;
+  constructor() {
+  }
+
+  getClass() {
+    return "MenuUis";
+  }
+
+  static prepareScaledFonts(drivers) {
+    let assets = drivers.getDriver("AssetManager");
+    Fonts.prepareScaledFonts(assets, Dut.set(50, 75, 100));
+  }
+
+  static createUiSizeFnc() {
+    return UiSizeFncs.constantHeight(1600);
+  }
+
+  static createDefaultStyler() {
+    return DefaultUiStyler.create().setH1Font(FontId.of("kenny-mini-100")).setH1Color(Rgba.create(0.88, 0.92, 0.98, 1)).setH2Color(Rgba.create(0.55, 0.70, 0.90, 1)).setH3Color(Rgba.create(0.95, 0.72, 0.35, 1)).setLargeTextFont(FontId.of("kenny-mini-75")).setMediumTextFont(FontId.of("kenny-mini-50")).setSmallTextFont(FontId.of("kenny-mini-40")).setTextColor(Rgba.create(0.78, 0.78, 0.75, 1)).setButtonLabelFont(FontId.of("kenny-mini-50")).setButtonLabelColor(Rgba.create(0.30, 0.85, 1.00, 1)).setPanelBackgroundColor(Rgba.create(0, 0, 0, 0.3)).setPanelBorderColor(Rgba.create(0, 0, 0, 0.7));
+  }
+
+  static createTiledBg() {
+    return TiledBackground.create().setTexture("bg-tile");
+  }
+
+  static createPanel916() {
+    return Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setClipRegion(false).setInnerSizeFnc((size) => {
+  return Size2.create(900, 1600);
+}).setRegionFnc((t) => {
+  if (t.aspect()>9/16) {
+    return Rect2.create(t.width()/2-(t.height()*9/16)/2, 0, t.height()*9/16, t.height());
+  }
+  else {
+    return Rect2.create(0, 0, t.width(), t.height());
+  }
+});
+  }
+
+  static createTitleScreenBg() {
+    return ImageView.create().setTexture("title-screen").setRegionFnc(UiRegionFncs.full());
+  }
+
+  static createOverlayPanel(startSlot, numSlots, padding) {
+    let pd = padding?0.5:0;
+    return Panel.create().setRegionFnc(UiRegionFncs.centerTop((startSlot-pd)*MenuUis.SLOT_HEIGHT, 850, (numSlots+2*pd)*MenuUis.SLOT_HEIGHT));
+  }
+
+  static createPreviousTabBtnRegionFnc(slot) {
+    return (size) => {
+      return Rect2.create(MenuUis.PADDING_LEFT_RIGHT, slot*MenuUis.SLOT_HEIGHT, MenuUis.BUTTON_HEIGHT, MenuUis.BUTTON_HEIGHT);
+    };
+  }
+
+  static createNextTabBtnRegionFnc(slot) {
+    return (size) => {
+      return Rect2.create(size.width()-MenuUis.BUTTON_HEIGHT-MenuUis.PADDING_LEFT_RIGHT, slot*MenuUis.SLOT_HEIGHT, MenuUis.BUTTON_HEIGHT, MenuUis.BUTTON_HEIGHT);
+    };
+  }
+
+  static createMediumBtn(label, slot, disabled, action) {
+    return Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.centerTop(slot*MenuUis.SLOT_HEIGHT, 600, 100)).setText(label).setDisabled(disabled).addOnClickAction(action);
+  }
+
+  static createLeftMediumBtn(label, slot, disabled, action) {
+    return Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.leftTop(MenuUis.PADDING_LEFT_RIGHT, slot*MenuUis.SLOT_HEIGHT, 450-MenuUis.PADDING_LEFT_RIGHT*1.5, MenuUis.BUTTON_HEIGHT)).setText(label).setDisabled(disabled).addOnClickAction(action);
+  }
+
+  static createRightMediumBtn(label, slot, disabled, action) {
+    return Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.leftTop(450+MenuUis.PADDING_LEFT_RIGHT*0.5, slot*MenuUis.SLOT_HEIGHT, 450-MenuUis.PADDING_LEFT_RIGHT*1.5, MenuUis.BUTTON_HEIGHT)).setText(label).setDisabled(disabled).addOnClickAction(action);
+  }
+
+  static createTitleLabel(text, slot) {
+    return Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.centerTop(slot*MenuUis.SLOT_HEIGHT)).setText(text).setAlignment(TextAlignment.CENTER_TOP);
+  }
+
+  slotRegionFnc(slot) {
+    return (size) => {
+      return Rect2.create(0, slot*MenuUis.SLOT_HEIGHT, size.width(), MenuUis.SLOT_HEIGHT);
+    };
+  }
+
+  squareImage(texture, startSlot, numSlots) {
+    let size = MenuUis.SLOT_HEIGHT*numSlots-20;
+    return ImageView.create().setTexture(texture).setRegionFnc(UiRegionFncs.centerTop(startSlot*MenuUis.SLOT_HEIGHT, size, size));
+  }
+
+  normalLabel(text, slot) {
+    return Label.create().addTrait(UiComponentTrait.M).setPosFnc(UiPosFncs.centerTop(slot*MenuUis.SLOT_HEIGHT)).setText(text).setAlignment(TextAlignment.CENTER_TOP);
+  }
+
+  pauseBtn(action) {
+    return Button.create().addTrait(UiComponentTrait.HAMBURGER).setRegionFnc(UiRegionFncs.rightTop(75, 0, 75, 75)).addOnClickAction(action);
+  }
+
+  exitBtn(action) {
+    return Button.create().addTrait(UiComponentTrait.CROSS).setRegionFnc(UiRegionFncs.rightTop(75, 0, 75, 75)).addOnClickAction(action);
+  }
+
+}
+classRegistry.MenuUis = MenuUis;
+class TiledBackground extends UiComponent {
+  texture;
+  tileSize;
+  velocity;
+  containerSize;
+  offset = Vec2.ZERO;
+  spriteStyle = SpriteStyle.PIXEL_EDGE.withTextureStyle(TextureStyle.SMOOTH_REPEAT);
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "TiledBackground";
+  }
+
+  guardInvariants() {
+  }
+
+  move(dt) {
+    let nx = this.offset.x()+dt*this.velocity.x();
+    let ny = this.offset.y()+dt*this.velocity.y();
+    while (nx>0) {
+      nx = nx-this.tileSize.width();
+    }
+    while (nx+this.tileSize.width()<0) {
+      nx = nx+this.tileSize.width();
+    }
+    while (ny>0) {
+      ny = ny-this.tileSize.height();
+    }
+    while (ny+this.tileSize.height()<0) {
+      ny = ny+this.tileSize.height();
+    }
+    this.offset = Vec2.create(nx, ny);
+  }
+
+  draw(painter) {
+    for (let y = this.offset.y(); y<=this.containerSize.height(); y=y+this.tileSize.height()) {
+      for (let x = this.offset.x(); x<=this.containerSize.width(); x=x+this.tileSize.width()) {
+        painter.drawImage(this.texture, x, y, this.tileSize.width(), this.tileSize.height(), this.spriteStyle);
+      }
+    }
+  }
+
+  onContainerResize(size) {
+    this.containerSize = size;
+  }
+
+  getTexture() {
+    return this.texture;
+  }
+
+  setTexture() {
+    if (arguments.length===1&&arguments[0] instanceof TextureId) {
+      return this.setTexture_1_TextureId(arguments[0]);
+    }
+    else if (arguments.length===1&& typeof arguments[0]==="string") {
+      return this.setTexture_1_string(arguments[0]);
+    }
+    else {
+      throw new Error("ambiguous overload");
+    }
+  }
+
+  setTexture_1_TextureId(texture) {
+    Guard.notNull(texture, "texture cannot be null");
+    this.texture = texture;
+    return this;
+  }
+
+  setTexture_1_string(texture) {
+    return this.setTexture(TextureId.of(texture));
+  }
+
+  toString() {
+  }
+
+  static create() {
+    let res = new TiledBackground();
+    res.texture = TextureId.of("image");
+    res.tileSize = Size2.create(256, 256);
+    res.velocity = Vec2.create(0, 60);
+    res.containerSize = Size2.create(1, 1);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.TiledBackground = TiledBackground;
+class AudioDemo01 extends TyracornScreen {
+  static MUSIC_PLAYBACK_ID = AudioPlaybackId.of("music");
+  ui;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "AudioDemo01";
+  }
+
+  move(drivers, screenManager, dt) {
+    let gDriver = drivers.getDriver("GraphicsDriver");
+    gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    gDriver.clearBuffers(BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    this.ui.move(dt);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
+  }
+
+  load(drivers, screenManager, properties) {
+    let res = new ArrayList();
+    let assets = drivers.getDriver("AssetManager");
+    res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
+    res.add(assets.resolveAsync(Path.of("asset:packages/sounds.tap")));
+    return res;
+  }
+
+  init(drivers, screenManager, properties) {
+    let assets = drivers.getDriver("AssetManager");
+    Fonts.prepareScaledFonts(assets, Dut.set(12, 14, 20, 24, 26, 28));
+    let audio = drivers.getDriver("AudioDriver");
+    let mixer = audio.getMixer();
+    this.ui = StretchUi.create(UiSizeFncs.landscapePortrait(UiSizeFncs.constantHeight(500), UiSizeFncs.constantWidth(300)));
+    let uiTop = -100;
+    this.ui.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.center(0, uiTop)).setText("Audio").setAlignment(TextAlignment.CENTER_TOP));
+    let musicVol = Label.create().setPosFnc(UiPosFncs.center(65, uiTop+65)).setText("0.3").setAlignment(TextAlignment.CENTER);
+    this.ui.addComponent(musicVol);
+    let musicVolDownBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.center(10, uiTop+50, 30, 30)).setText("-").addOnClickAction(this.getChangeMusicVolumeAction(mixer, musicVol, -0.1));
+    this.ui.addComponent(musicVolDownBtn);
+    let musicVolUpBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.center(90, uiTop+50, 30, 30)).setText("+").addOnClickAction(this.getChangeMusicVolumeAction(mixer, musicVol, 0.1));
+    this.ui.addComponent(musicVolUpBtn);
+    let musicBtn = ToggleButton.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.center(-120, uiTop+50, 120, 30)).setText("Music");
+    musicBtn.addOnToggleAction(this.getToggleMusicAction(mixer, musicBtn, musicVol));
+    this.ui.addComponent(musicBtn);
+    let sound1Vol = Label.create().setPosFnc(UiPosFncs.center(65, uiTop+105)).setText("1.0").setAlignment(TextAlignment.CENTER);
+    this.ui.addComponent(sound1Vol);
+    let sound1VolDownBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.center(10, uiTop+90, 30, 30)).setText("-").addOnClickAction(this.getChangeSoundVolumeAction(sound1Vol, -0.1));
+    this.ui.addComponent(sound1VolDownBtn);
+    let sound1VolUpBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.center(90, uiTop+90, 30, 30)).setText("+").addOnClickAction(this.getChangeSoundVolumeAction(sound1Vol, 0.1));
+    this.ui.addComponent(sound1VolUpBtn);
+    let sound1Btn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.center(-120, uiTop+90, 120, 30)).setText("Spell").addOnClickAction(this.getPlaySoundAction(mixer, AudioTrackId.of("spell1"), sound1Vol));
+    this.ui.addComponent(sound1Btn);
+    let sound2Vol = Label.create().setPosFnc(UiPosFncs.center(65, uiTop+145)).setText("1.0").setAlignment(TextAlignment.CENTER);
+    this.ui.addComponent(sound2Vol);
+    let sound2VolDownBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.center(10, uiTop+130, 30, 30)).setText("-").addOnClickAction(this.getChangeSoundVolumeAction(sound2Vol, -0.1));
+    this.ui.addComponent(sound2VolDownBtn);
+    let sound2VolUpBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.center(90, uiTop+130, 30, 30)).setText("+").addOnClickAction(this.getChangeSoundVolumeAction(sound2Vol, 0.1));
+    this.ui.addComponent(sound2VolUpBtn);
+    let sound2Btn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.center(-120, uiTop+130, 120, 30)).setText("Magic").addOnClickAction(this.getPlaySoundAction(mixer, AudioTrackId.of("magic1"), sound2Vol));
+    this.ui.addComponent(sound2Btn);
+    let sound3Vol = Label.create().setPosFnc(UiPosFncs.center(65, uiTop+185)).setText("1.0").setAlignment(TextAlignment.CENTER);
+    this.ui.addComponent(sound3Vol);
+    let sound3VolDownBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.center(10, uiTop+170, 30, 30)).setText("-").addOnClickAction(this.getChangeSoundVolumeAction(sound3Vol, -0.1));
+    this.ui.addComponent(sound3VolDownBtn);
+    let sound3VolUpBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.center(90, uiTop+170, 30, 30)).setText("+").addOnClickAction(this.getChangeSoundVolumeAction(sound3Vol, 0.1));
+    this.ui.addComponent(sound3VolUpBtn);
+    let sound3Btn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.center(-120, uiTop+170, 120, 30)).setText("Swing").addOnClickAction(this.getPlaySoundAction(mixer, AudioTrackId.of("swing1"), sound3Vol));
+    this.ui.addComponent(sound3Btn);
+    this.ui.addComponent(PlayUis.createExitButton(UiEventActions.showScreen(screenManager, new MenuScreen())));
+    this.ui.subscribe(drivers);
+  }
+
+  leave(drivers) {
+    drivers.getDriver("AudioDriver").getMixer().stopAll();
+    this.ui.unsubscribe(drivers);
+  }
+
+  getPlaySoundAction(mixer, soundId, volLabel) {
+    let res = (evtSource) => {
+      mixer.preparePlayback(AudioPlaybackId.random(), soundId).setGain(Float.valueOf(volLabel.getText())).play();
+    };
+    return res;
+  }
+
+  getChangeSoundVolumeAction(label, delta) {
+    let res = (evtSource) => {
+      let vol = Float.valueOf(label.getText());
+      vol = FMath.clamp(vol+delta, 0, 1);
+      label.setText(Formats.floatToFixedDecimals(vol, 1));
+    };
+    return res;
+  }
+
+  getChangeMusicVolumeAction(mixer, label, delta) {
+    let res = (evtSource) => {
+      let vol = Float.valueOf(label.getText());
+      vol = FMath.clamp(vol+delta, 0, 1);
+      label.setText(Formats.floatToFixedDecimals(vol, 1));
+      let playback = mixer.getPlaybackNonStrict(AudioDemo01.MUSIC_PLAYBACK_ID);
+      if (playback!=null) {
+        playback.setGain(vol);
+      }
+    };
+    return res;
+  }
+
+  getToggleMusicAction(mixer, button, volLabel) {
+    let res = (evtSource) => {
+      let playback = mixer.getPlaybackNonStrict(AudioDemo01.MUSIC_PLAYBACK_ID);
+      if (playback!=null) {
+        if (button.isToggledOn()) {
+          playback.play();
+        }
+        else {
+          playback.stop();
+        }
+      }
+      else if (button.isToggledOn()) {
+        mixer.preparePlayback(AudioDemo01.MUSIC_PLAYBACK_ID, AudioTrackId.of("space-cadet")).setLoop(true).setGain(Float.valueOf(volLabel.getText())).play();
+      }
+    };
+    return res;
+  }
+
+}
+classRegistry.AudioDemo01 = AudioDemo01;
+class BasicDemo01 extends TyracornScreen {
+  box1 = MeshId.of("box1");
+  box2 = MeshId.of("box2");
+  box3 = MeshId.of("box3");
+  boxT = MeshId.of("boxT");
+  time = 0;
+  ui = null;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "BasicDemo01";
+  }
+
+  move(drivers, screenManager, dt) {
+    this.time = this.time+dt;
+    let gDriver = drivers.getDriver("GraphicsDriver");
+    let aspect = gDriver.getScreenViewport().getAspect();
+    let fovy = aspect>=1?FMath.toRadians(60):FMath.toRadians(90);
+    let m = 2*FMath.sin(this.time/3);
+    let cam = Camera.persp(fovy, aspect, 1.0, 50.0).lookAt(Vec3.create(m, 2, 7), Vec3.ZERO, Vec3.create(0, 1, 0));
+    gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    let renderer = gDriver.startRenderer("ColorRenderer", BasicEnvironment.create(cam));
+    renderer.render(this.box1, Interpolation.ZERO, Mat44.trans(0, -1, 0).mul(Mat44.scale(20, 1, 20)));
+    renderer.render(this.box1, Interpolation.ZERO, Mat44.trans(-4, 0, -2).mul(Mat44.rotX(this.time/2)));
+    renderer.render(this.box2, Interpolation.ZERO, Mat44.trans(-4, 0, 0).mul(Mat44.rotY(this.time/1)));
+    renderer.render(this.box3, Interpolation.ZERO, Mat44.trans(-4, 0, 2).mul(Mat44.rotZ(this.time/0.4)));
+    renderer.render(this.box1, Interpolation.ZERO, Mat44.trans(-2, 0, 0));
+    renderer.renderTransparent(this.boxT, Interpolation.ZERO, Mat44.trans(-2, 0, 2), BlendType.ALPHA);
+    renderer.render(this.box2, Interpolation.ZERO, Mat44.trans(0, 0, 0));
+    renderer.renderTransparent(this.boxT, Interpolation.ZERO, Mat44.trans(0, 0, 2), BlendType.ADDITIVE);
+    renderer.render(this.box3, Interpolation.ZERO, Mat44.trans(2, 0, 0));
+    renderer.renderTransparent(this.boxT, Interpolation.ZERO, Mat44.trans(2, 0, 2), BlendType.MULTIPLICATIVE);
+    renderer.end();
+    gDriver.clearBuffers(BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
+  }
+
+  load(drivers, screenManager, properties) {
+    let assets = drivers.getDriver("AssetManager");
+    return Dut.list(assets.resolveAsync(Path.of("asset:packages/ui")));
+  }
+
+  init(drivers, screenManager, properties) {
+    let assets = drivers.getDriver("AssetManager");
+    assets.put(this.box1, BoxMeshFactory.rgbBox(Rgb.RED, Rgb.GREEN, Rgb.BLUE, Rgb.WHITE));
+    assets.put(this.box2, BoxMeshFactory.rgbBox(Rgb.GREEN, Rgb.GREEN, Rgb.create(1, 1, 0), Rgb.BLUE));
+    assets.put(this.box3, BoxMeshFactory.rgbBox(Rgb.create(1, 0, 1), Rgb.GREEN, Rgb.create(0, 1, 1), Rgb.BLUE));
+    assets.put(this.boxT, BoxMeshFactory.rgbaBox(Rgb.WHITE, Rgb.BLUE, Rgb.create(1, 0, 1), Rgb.RED, 0.5));
+    this.ui = StretchUi.create(PlayUis.createUiSizeFnc()).setStyler(PlayUis.createDefaultStyler());
+    this.ui.addComponent(PlayUis.createExitButton(UiEventActions.showScreen(screenManager, new MenuScreen())));
+    this.ui.subscribe(drivers);
+  }
+
+  leave(drivers) {
+    this.ui.unsubscribe(drivers);
+  }
+
+}
+classRegistry.BasicDemo01 = BasicDemo01;
+class BasicDemo11 extends TyracornScreen {
+  ground = null;
+  character = null;
+  shadow1 = ShadowBufferId.of("shadow1");
+  time = 0;
+  ui;
+  joystick;
+  animationPlayer;
+  pos = Vec3.create(0, 0, 0);
+  rot = 0;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "BasicDemo11";
+  }
+
+  move(drivers, screenManager, dt) {
+    this.time = this.time+dt;
+    let gDriver = drivers.getDriver("GraphicsDriver");
+    this.ui.move(dt);
+    let cam = Camera.persp(FMath.toRadians(60.0), gDriver.getScreenViewport().getAspect(), 0.1, 1000.0).lookAt(Vec3.create(5, 5, 5), Vec3.create(0.0, 0.0, 0.0), Vec3.create(0, 1, 0));
+    let dirLightColor = LightColor.create(Rgb.gray(0.5), Rgb.gray(0.5), Rgb.WHITE);
+    let dirLightDir = Vec3.create(FMath.sin(this.time/5), -1, FMath.cos(this.time/5)).normalize();
+    let dirLightPos = dirLightDir.scale(-5);
+    let dirLightShadowMap = ShadowMap.createDirCircle(this.shadow1, dirLightPos, dirLightDir, 13, 20);
+    let dirLight = Light.directional(dirLightColor, dirLightDir, dirLightShadowMap);
+    let intent = MeshAnimationKey.of("idle");
+    if (this.joystick.getDir().mag()>0) {
+      intent = MeshAnimationKey.of("walk");
+      let dir2 = this.joystick.getDir().normalize();
+      let dir = Mat33.rotY(Math.PI/4).mul(Vec3.create(dir2.x(), 0, -dir2.y()));
+      this.rot = Math.atan2(dir.x(), dir.z());
+      this.pos = this.pos.add(dir.scale(2.2*dt));
+    }
+    this.animationPlayer.play(intent, MeshAnimationPlayConfig.PLAY);
+    let step = this.animationPlayer.move(dt);
+    let smapRndr = gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.create(dirLight));
+    this.renderSceneShadow(smapRndr, this.pos, this.rot, step.getInterpolation());
+    smapRndr.end();
+    gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    let objRnderer = gDriver.startRenderer("SceneRenderer", SceneEnvironment.create(cam, dirLight));
+    this.renderScene(objRnderer, this.pos, this.rot, step.getInterpolation());
+    objRnderer.end();
+    gDriver.clearBuffers(BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
+  }
+
+  load(drivers, screenManager, properties) {
+    let res = new ArrayList();
+    let assets = drivers.getDriver("AssetManager");
+    res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
+    res.add(assets.resolveAsync(Path.of("asset:packages/characters/tyracorn.tap")));
+    return res;
+  }
+
+  init(drivers, screenManager, properties) {
+    let assets = drivers.getDriver("AssetManager");
+    this.character = assets.get("Model", ModelId.of("tyracorn"));
+    let modelBox = MeshId.of("modelBox");
+    assets.put(this.shadow1, ShadowBuffer.create(2048, 2048));
+    assets.put(modelBox, BoxMeshFactory.modelBox());
+    assets.put(MaterialId.of("brass"), Material.BRASS);
+    this.ground = Model.simple(modelBox, MaterialId.of("brass"));
+    let idle = MeshAnimation.create(MeshAnimationKey.of("idle"), 30, 60, true).withClip(Clip.simple(0, 1, 0));
+    let walk = MeshAnimation.create(MeshAnimationKey.of("walk"), 30, 30, true).withClip(Clip.simple(2, 3, 4, 5, 6, 2));
+    let animations = MeshAnimationCollection.create(Dut.list(idle, walk));
+    this.animationPlayer = MeshAnimationPlayer.create(animations, MeshAnimationKey.of("idle"));
+    this.ui = StretchUi.create(PlayUis.createUiSizeFnc()).setStyler(PlayUis.createDefaultStyler());
+    this.joystick = Joystick.create().setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h5 = s.height()*0.05;
+    let h30 = s.height()*0.3;
+    let size = FMath.clamp(h30, 1, s.width()*0.5-1.5*h5);
+    return Rect2.create(h5, s.height()-h5-size, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h20 = s.height()*0.2;
+    let size = FMath.clamp(h20, 1, s.width()*0.5-1.5*h5);
+    return Rect2.create(h2, s.height()-h5-size, size, size);
+  }
+}).setKeyCodeMatchers(KeyCodeMatchers.arrowUpOrW(), KeyCodeMatchers.arrowDownOrS(), KeyCodeMatchers.arrowLeftOrA(), KeyCodeMatchers.arrowRightOrD());
+    this.ui.addComponent(this.joystick);
+    this.ui.addComponent(PlayUis.createExitButton(UiEventActions.showScreen(screenManager, new MenuScreen())));
+    this.ui.subscribe(drivers);
+  }
+
+  leave(drivers) {
+    this.ui.unsubscribe(drivers);
+  }
+
+  renderScene(renderer, pos, rot, interpolation) {
+    renderer.render(this.ground, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, -0.5, 0).mul(Mat44.scale(20, 1, 20)));
+    renderer.render(this.character, interpolation, ArmaturePose.EMPTY, Mat44.trans(pos).mul(Mat44.rotY(rot)));
+  }
+
+  renderSceneShadow(renderer, pos, rot, interpolation) {
+    renderer.render(this.ground, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, -0.5, 0).mul(Mat44.scale(20, 1, 20)));
+    renderer.render(this.character, interpolation, ArmaturePose.EMPTY, Mat44.trans(pos).mul(Mat44.rotY(rot)));
+  }
+
+}
+classRegistry.BasicDemo11 = BasicDemo11;
+class BasicDemo12 extends TyracornScreen {
+  groundModel = null;
+  box1Model = null;
+  dirLightOn = true;
+  dirLightPcfType = ShadowMapPcfType.GAUSS_55;
+  spotLightOn = true;
+  spotLightPcfType = ShadowMapPcfType.GAUSS_55;
+  shadow1 = ShadowBufferId.of("shadow1");
+  shadow2 = ShadowBufferId.of("shadow2");
+  ui;
+  camera;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "BasicDemo12";
+  }
+
+  move(drivers, screenManager, dt) {
+    let gDriver = drivers.getDriver("GraphicsDriver");
+    this.camera.move(dt);
+    this.ui.move(dt);
+    let lights = new ArrayList();
+    lights.add(Light.directional(LightColor.create(Rgb.gray(0.3), Rgb.BLACK, Rgb.BLACK), Vec3.create(0, -1, 0)));
+    if (this.dirLightOn) {
+      let dirLightColor = LightColor.create(Rgb.gray(0.5), Rgb.gray(0.5), Rgb.WHITE);
+      let dirLightDir = Vec3.create(FMath.sin(0.85), -1, FMath.cos(0.32)).normalize();
+      let dirLightPos = dirLightDir.scale(-5);
+      let dirLightShadowMap = ShadowMap.createDirCircle(this.shadow1, dirLightPos, dirLightDir, 13, 20).withPcfType(this.dirLightPcfType);
+      let dirLight = Light.directional(dirLightColor, dirLightDir, dirLightShadowMap);
+      let smapRndr1 = gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.create(dirLight));
+      this.renderSceneShadow(smapRndr1);
+      smapRndr1.end();
+      lights.add(dirLight);
+    }
+    if (this.spotLightOn) {
+      let spotLightPos = Vec3.create(-3, 2, 2);
+      let spotLightDir = Vec3.create(1.5, -1, -0.6).normalize();
+      let spotLightColor = LightColor.create(Rgb.BLACK, Rgb.WHITE, Rgb.WHITE);
+      let spotLightCone = LightCone.create(FMath.PI/9, FMath.PI/6);
+      let spotLightShadowMap = ShadowMap.createSpot(this.shadow2, spotLightPos, spotLightDir, spotLightCone.getOutTheta(), 1, 16).withPcfType(this.spotLightPcfType);
+      let spotLight = Light.spotQuadratic(spotLightColor, spotLightPos, spotLightDir, 16, spotLightCone, spotLightShadowMap);
+      let smapRndr2 = gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.create(spotLight));
+      this.renderSceneShadow(smapRndr2);
+      smapRndr2.end();
+      lights.add(spotLight);
+    }
+    gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    let objRnderer = gDriver.startRenderer("SceneRenderer", SceneEnvironment.create(this.camera.getCamera(), lights));
+    this.renderScene(objRnderer);
+    objRnderer.end();
+    gDriver.clearBuffers(BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
+  }
+
+  load(drivers, screenManager, properties) {
+    let res = new ArrayList();
+    let assets = drivers.getDriver("AssetManager");
+    res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
+    res.add(assets.resolveAsync(Path.of("asset:packages/box-01.tap")));
+    return res;
+  }
+
+  init(drivers, screenManager, properties) {
+    let assets = drivers.getDriver("AssetManager");
+    Fonts.prepareScaledFonts(assets, Dut.set(10, 12, 14, 16, 18, 20, 22, 24, 26, 30));
+    let modelBox = MeshId.of("modelBox");
+    assets.put(modelBox, BoxMeshFactory.modelBox());
+    let boxDiffuse = TextureId.of("tex_box_01_d");
+    let boxSpecular = TextureId.of("tex_box_01_s");
+    assets.put(MaterialId.of("brass"), Material.BRASS);
+    assets.put(MaterialId.of("wood-box"), Material.BLACK.withShininess(50).plusTexture(TextureAttachment.diffuse(boxDiffuse)).plusTexture(TextureAttachment.specular(boxSpecular)));
+    assets.put(this.shadow1, ShadowBuffer.create(1024, 1024));
+    assets.put(this.shadow2, ShadowBuffer.create(1024, 1024));
+    this.groundModel = Model.simple(modelBox, MaterialId.of("brass"));
+    this.box1Model = Model.simple(modelBox, MaterialId.of("wood-box"));
+    this.ui = StretchUi.create(PlayUis.createUiSizeFnc()).setStyler(PlayUis.createDefaultStyler());
+    let gamePad = GamePad.create(drivers);
+    this.ui.addComponent(gamePad);
+    this.ui.addComponent(Button.create().addTrait(UiComponentTrait.CROSS).setRegionFnc(UiRegionFncs.rightTop(30, 0, 30, 30)).addOnClickAction(UiEventActions.exitApp(screenManager)));
+    let dirToggle = ToggleButton.create().addTrait(UiComponentTrait.M).setText("Dir").setRegionFnc(UiRegionFncs.leftTop(10, 10, 80, 30)).addOnToggleAction((src) => {
+  let button = src;
+  this.dirLightOn = button.isToggledOn();
+}).toggleOn();
+    this.ui.addComponent(dirToggle);
+    const dirPcf1Toggle = ToggleButton.create().addTrait(UiComponentTrait.XS).setText("1").setRegionFnc(UiRegionFncs.leftTop(100, 10, 30, 30));
+    const dirPcf3Toggle = ToggleButton.create().addTrait(UiComponentTrait.XS).setText("3").setRegionFnc(UiRegionFncs.leftTop(140, 10, 30, 30));
+    const dirPcf5Toggle = ToggleButton.create().addTrait(UiComponentTrait.XS).setText("5").setRegionFnc(UiRegionFncs.leftTop(180, 10, 30, 30));
+    dirPcf1Toggle.addOnToggleAction((src) => {
+  let button = src;
+  if (!button.isToggledOn()) {
+    return ;
+  }
+  this.dirLightPcfType = ShadowMapPcfType.NONE;
+  dirPcf3Toggle.toggleOff();
+  dirPcf5Toggle.toggleOff();
+});
+    dirPcf3Toggle.addOnToggleAction((src) => {
+  let button = src;
+  if (!button.isToggledOn()) {
+    return ;
+  }
+  this.dirLightPcfType = ShadowMapPcfType.GAUSS_33;
+  dirPcf1Toggle.toggleOff();
+  dirPcf5Toggle.toggleOff();
+});
+    dirPcf5Toggle.addOnToggleAction((src) => {
+  let button = src;
+  if (!button.isToggledOn()) {
+    return ;
+  }
+  this.dirLightPcfType = ShadowMapPcfType.GAUSS_55;
+  dirPcf1Toggle.toggleOff();
+  dirPcf3Toggle.toggleOff();
+});
+    dirPcf1Toggle.toggleOn();
+    this.ui.addComponent(dirPcf1Toggle);
+    this.ui.addComponent(dirPcf3Toggle);
+    this.ui.addComponent(dirPcf5Toggle);
+    let spotToggle = ToggleButton.create().addTrait(UiComponentTrait.M).setText("Spot").setRegionFnc(UiRegionFncs.leftTop(10, 50, 80, 30));
+    spotToggle.addOnToggleAction((src) => {
+  let button = src;
+  this.spotLightOn = button.isToggledOn();
+});
+    spotToggle.toggleOn();
+    this.ui.addComponent(spotToggle);
+    const spotPcf1Toggle = ToggleButton.create().addTrait(UiComponentTrait.XS).setText("1").setRegionFnc(UiRegionFncs.leftTop(100, 50, 30, 30));
+    const spotPcf3Toggle = ToggleButton.create().addTrait(UiComponentTrait.XS).setText("3").setRegionFnc(UiRegionFncs.leftTop(140, 50, 30, 30));
+    const spotPcf5Toggle = ToggleButton.create().addTrait(UiComponentTrait.XS).setText("5").setRegionFnc(UiRegionFncs.leftTop(180, 50, 30, 30));
+    spotPcf1Toggle.addOnToggleAction((src) => {
+  let button = src;
+  if (!button.isToggledOn()) {
+    return ;
+  }
+  this.spotLightPcfType = ShadowMapPcfType.NONE;
+  spotPcf3Toggle.toggleOff();
+  spotPcf5Toggle.toggleOff();
+});
+    spotPcf3Toggle.addOnToggleAction((src) => {
+  let button = src;
+  if (!button.isToggledOn()) {
+    return ;
+  }
+  this.spotLightPcfType = ShadowMapPcfType.GAUSS_33;
+  spotPcf1Toggle.toggleOff();
+  spotPcf5Toggle.toggleOff();
+});
+    spotPcf5Toggle.addOnToggleAction((src) => {
+  let button = src;
+  if (!button.isToggledOn()) {
+    return ;
+  }
+  this.spotLightPcfType = ShadowMapPcfType.GAUSS_55;
+  spotPcf1Toggle.toggleOff();
+  spotPcf3Toggle.toggleOff();
+});
+    spotPcf1Toggle.toggleOn();
+    this.ui.addComponent(spotPcf1Toggle);
+    this.ui.addComponent(spotPcf3Toggle);
+    this.ui.addComponent(spotPcf5Toggle);
+    let cam = Camera.persp(FMath.toRadians(60.0), 1, 0.1, 1000.0).lookAt(Vec3.create(0.0, 1, 4), Vec3.create(0.0, 0.0, 0.0), Vec3.create(0, 1, 0));
+    this.camera = FreeCameraController.create(cam, gamePad, 3, 1);
+    let dlist = FreeCameraAspectDisplayListener.create(this.camera);
+    screenManager.addLeaveAction(UiActions.removeDisplayListener(drivers, dlist));
+    drivers.getDriver("DisplayDriver").addDisplayistener(dlist);
+    this.ui.addComponent(PlayUis.createExitButton(UiEventActions.showScreen(screenManager, new MenuScreen())));
+    this.ui.subscribe(drivers);
+  }
+
+  leave(drivers) {
+    this.ui.unsubscribe(drivers);
+  }
+
+  renderScene(renderer) {
+    renderer.render(this.groundModel, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, -1, 0).mul(Mat44.scale(20, 1, 20)));
+    renderer.render(this.box1Model, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.IDENTITY);
+  }
+
+  renderSceneShadow(renderer) {
+    renderer.render(this.groundModel, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, -1, 0).mul(Mat44.scale(20, 1, 20)));
+    renderer.render(this.box1Model, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.IDENTITY);
+  }
+
+}
+classRegistry.BasicDemo12 = BasicDemo12;
+class BasicDemo13 extends TyracornScreen {
+  time = 0;
+  ui;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "BasicDemo13";
+  }
+
+  move(drivers, screenManager, dt) {
+    this.time = this.time+dt;
+    let gDriver = drivers.getDriver("GraphicsDriver");
+    gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    this.ui.move(dt);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
+  }
+
+  load(drivers, screenManager, properties) {
+    let res = new ArrayList();
+    let assets = drivers.getDriver("AssetManager");
+    res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
+    res.add(assets.resolveAsync(Path.of("asset:packages/fonts-extra")));
+    return res;
+  }
+
+  init(drivers, screenManager, properties) {
+    this.ui = StretchUi.create(UiSizeFncs.landscapePortrait(UiSizeFncs.constantHeight(500), UiSizeFncs.constantWidth(300)));
+    let assets = drivers.getDriver("AssetManager");
+    let sizes = Dut.immutableList(12, 14, 16, 20, 24, 32, 48, 64, 72, 80);
+    Fonts.prepareScaledFonts(assets, Dut.copySet(sizes));
+    const fontIdBasess = Dut.immutableList("rubik-regular-", "rubik-bold-", "nobile-regular-", "kenny-blocks-", "kenny-future-", "kenny-future-square-", "kenny-bold-", "kenny-space-", "kenny-mini-", "kenny-thick-");
+    const label = CustomLabel.create().setText("Tyracorn").setFont(FontId.of("rubik-regular-32")).setPosFnc(UiPosFncs.center()).setAlignment(TextAlignment.CENTER);
+    const fontLabel = Label.create().setText("rubik-regular-32").setPosFnc(UiPosFncs.center(0, 160)).setAlignment(TextAlignment.CENTER_TOP);
+    let fontAct = (evtSource) => {
+      let oldFontId = label.getFont().id();
+      let oldSize = this.getFontSize(oldFontId);
+      let oldFontIdBase = this.getFontBase(oldFontId)+"-";
+      let newIdx = fontIdBasess.indexOf(oldFontIdBase)+1;
+      if (newIdx>=fontIdBasess.size()) {
+        newIdx = 0;
+      }
+      label.setFont(FontId.of(fontIdBasess.get(newIdx)+oldSize));
+      fontLabel.setText(fontIdBasess.get(newIdx)+oldSize);
+    };
+    const alignemnts = Dut.immutableList(TextAlignment.LEFT_TOP, TextAlignment.CENTER_TOP, TextAlignment.RIGHT_TOP, TextAlignment.LEFT_CENTER, TextAlignment.CENTER, TextAlignment.RIGHT_CENTER, TextAlignment.LEFT_BASE, TextAlignment.CENTER_BASE, TextAlignment.RIGHT_BASE, TextAlignment.LEFT_BOTTOM, TextAlignment.CENTER_BOTTOM, TextAlignment.RIGHT_BOTTOM);
+    let alignAct = (evtSource) => {
+      let idx = alignemnts.indexOf(label.getAlignment())+1;
+      if (idx>=alignemnts.size()) {
+        idx = 0;
+      }
+      label.setAlignment(alignemnts.get(idx));
+    };
+    const texts = Dut.immutableList("Tyracorn", "Hello World!!!", "I love you");
+    let textAct = (evtSource) => {
+      let idx = texts.indexOf(label.getText())+1;
+      if (idx>=texts.size()) {
+        idx = 0;
+      }
+      label.setText(texts.get(idx));
+    };
+    let sizeAct = (evtSource) => {
+      let oldFontId = label.getFont().id();
+      let oldSize = this.getFontSize(oldFontId);
+      let oldFontIdBase = this.getFontBase(oldFontId)+"-";
+      let newIdx = sizes.indexOf(oldSize)+1;
+      if (newIdx>=sizes.size()) {
+        newIdx = 0;
+      }
+      label.setFont(FontId.of(oldFontIdBase+sizes.get(newIdx)));
+      fontLabel.setText(oldFontIdBase+sizes.get(newIdx));
+    };
+    this.ui.addComponent(Panel.create().setRegionFnc(UiRegionFncs.center(5, 5)));
+    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(-130, 80, 120, 30)).setText("Font").addOnClickAction(fontAct));
+    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(10, 80, 120, 30)).setText("Alignment").addOnClickAction(alignAct));
+    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(-130, 120, 120, 30)).setText("Text").addOnClickAction(textAct));
+    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(10, 120, 120, 30)).setText("Size").addOnClickAction(sizeAct));
+    this.ui.addComponent(label);
+    this.ui.addComponent(fontLabel);
+    this.ui.addComponent(PlayUis.createExitButton(UiEventActions.showScreen(screenManager, new MenuScreen())));
+    this.ui.subscribe(drivers);
+  }
+
+  leave(drivers) {
+    this.ui.unsubscribe(drivers);
+  }
+
+  getFontBase(fontName) {
+    let parts = fontName.split("-");
+    let res = parts[0];
+    for (let i = 1; i<parts.length-1; ++i) {
+      res = res+"-"+parts[i];
+    }
+    return res;
+  }
+
+  getFontSize(fontName) {
+    let parts = fontName.split("-");
+    let resStr = parts[parts.length-1];
+    return Integer.parseInt(resStr);
+  }
+
+}
+classRegistry.BasicDemo13 = BasicDemo13;
+class BasicDemo14 extends TyracornScreen {
+  time = 0;
+  ui;
+  pixelBuf = [];
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "BasicDemo14";
+  }
+
+  move(drivers, screenManager, dt) {
+    this.time = this.time+dt;
+    let gDriver = drivers.getDriver("GraphicsDriver");
+    let pix = FMath.trunc(this.time)%256;
+    for (let i = 0; i<16*16; ++i) {
+      if (i==pix) {
+        this.pixelBuf[i*3] = 0.0;
+        this.pixelBuf[i*3+1] = 0.0;
+        this.pixelBuf[i*3+2] = 0.0;
+      }
+      else {
+        this.pixelBuf[i*3] = FMath.pow(1.0, 2.2);
+        this.pixelBuf[i*3+1] = FMath.pow(0.5, 2.2);
+        this.pixelBuf[i*3+2] = FMath.pow(0.3, 2.2);
+      }
+    }
+    let videoTexture = Texture.rgbFloatValues(16, 16, this.pixelBuf).flipVert();
+    let videoTextureId = TextureId.of("video-texture");
+    gDriver.updateTexture(videoTextureId, videoTexture, true);
+    gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    this.ui.move(dt);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
+  }
+
+  load(drivers, screenManager, properties) {
+    let res = new ArrayList();
+    let assets = drivers.getDriver("AssetManager");
+    res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
+    return res;
+  }
+
+  init(drivers, screenManager, properties) {
+    let assets = drivers.getDriver("AssetManager");
+    for (let i = 0; i<16*16; ++i) {
+      this.pixelBuf[i*3] = FMath.pow(1.0, 2.2);
+      this.pixelBuf[i*3+1] = FMath.pow(0.5, 2.2);
+      this.pixelBuf[i*3+2] = FMath.pow(0.3, 2.2);
+    }
+    let videoTexture = Texture.rgbFloatValues(16, 16, this.pixelBuf);
+    let videoTextureId = TextureId.of("video-texture");
+    assets.put(videoTextureId, videoTexture);
+    this.ui = StretchUi.create(UiSizeFncs.landscapePortrait(UiSizeFncs.constantHeight(500), UiSizeFncs.constantWidth(300)));
+    this.ui.addComponent(ImageView.create().setTexture(videoTextureId).setRegionFnc(UiRegionFncs.full()));
+    this.ui.addComponent(PlayUis.createExitButton(UiEventActions.showScreen(screenManager, new MenuScreen())));
+    this.ui.subscribe(drivers);
+  }
+
+  leave(drivers) {
+    this.ui.unsubscribe(drivers);
+  }
+
+}
+classRegistry.BasicDemo14 = BasicDemo14;
 class BoxMeshFactory {
   constructor() {
   }
@@ -37373,255 +39218,186 @@ class BoxMeshFactory {
   }
 
   static rgbBox_4_Rgb_Rgb_Rgb_Rgb(c1, c2, c3, c4) {
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.create(Dut.immutableList(VertexAttr.POS3, VertexAttr.RGB), Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b()))), Dut.list(Face.triangle(0, 1, 2), Face.triangle(0, 2, 3), Face.triangle(4, 5, 6), Face.triangle(4, 6, 7), Face.triangle(8, 9, 10), Face.triangle(8, 10, 11), Face.triangle(12, 13, 14), Face.triangle(12, 14, 15), Face.triangle(16, 17, 18), Face.triangle(16, 18, 19), Face.triangle(20, 21, 22), Face.triangle(20, 22, 23))).toMesh();
+    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.create(Dut.immutableList(VertexAttr.POS3, VertexAttr.RGB), Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b()))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
     return res;
   }
 
   static rgbBox_3_number_number_number(r, g, b) {
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.create(Dut.immutableList(VertexAttr.POS3, VertexAttr.RGB), Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(0.5, 0.5, 0.5, r, g, b))), Dut.list(Face.triangle(0, 1, 2), Face.triangle(0, 2, 3), Face.triangle(4, 5, 6), Face.triangle(4, 6, 7), Face.triangle(8, 9, 10), Face.triangle(8, 10, 11), Face.triangle(12, 13, 14), Face.triangle(12, 14, 15), Face.triangle(16, 17, 18), Face.triangle(16, 18, 19), Face.triangle(20, 21, 22), Face.triangle(20, 22, 23))).toMesh();
+    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.create(Dut.immutableList(VertexAttr.POS3, VertexAttr.RGB), Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(0.5, 0.5, 0.5, r, g, b))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
     return res;
   }
 
   static rgbaBox(c1, c2, c3, c4, a) {
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.create(Dut.immutableList(VertexAttr.POS3, VertexAttr.RGBA), Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b(), a))), Dut.list(Face.triangle(0, 1, 2), Face.triangle(0, 2, 3), Face.triangle(4, 5, 6), Face.triangle(4, 6, 7), Face.triangle(8, 9, 10), Face.triangle(8, 10, 11), Face.triangle(12, 13, 14), Face.triangle(12, 14, 15), Face.triangle(16, 17, 18), Face.triangle(16, 18, 19), Face.triangle(20, 21, 22), Face.triangle(20, 22, 23))).toMesh();
+    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.create(Dut.immutableList(VertexAttr.POS3, VertexAttr.RGBA), Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b(), a))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
     return res;
   }
 
   static fabricBox() {
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.fabric(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 1, 0), Vertex.floatValues(0.5, 0.5, -0.5, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, -1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, -1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, 0.5, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, -1, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, -1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 1, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 1, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, 1, 0, 0), Vertex.floatValues(0.5, 0.5, 0.5, 1, 0, 0))), Dut.list(Face.triangle(0, 1, 2), Face.triangle(0, 2, 3), Face.triangle(4, 5, 6), Face.triangle(4, 6, 7), Face.triangle(8, 9, 10), Face.triangle(8, 10, 11), Face.triangle(12, 13, 14), Face.triangle(12, 14, 15), Face.triangle(16, 17, 18), Face.triangle(16, 18, 19), Face.triangle(20, 21, 22), Face.triangle(20, 22, 23))).toMesh();
+    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.fabric(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 1, 0), Vertex.floatValues(0.5, 0.5, -0.5, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, -1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, -1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, 0.5, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, -1, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, -1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 1, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 1, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, 1, 0, 0), Vertex.floatValues(0.5, 0.5, 0.5, 1, 0, 0))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
     return res;
   }
 
   static modelBox() {
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, -1, 0, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, -1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, 1, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, 1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, -1, 0, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, -1, 0, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, -0.5, -1, 0, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, -1, 0, 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 1, 0, 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, 1, 0, 0, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, 1, 0, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 1, 0, 0, 1, 1))), Dut.list(Face.triangle(0, 1, 2), Face.triangle(0, 2, 3), Face.triangle(4, 5, 6), Face.triangle(4, 6, 7), Face.triangle(8, 9, 10), Face.triangle(8, 10, 11), Face.triangle(12, 13, 14), Face.triangle(12, 14, 15), Face.triangle(16, 17, 18), Face.triangle(16, 18, 19), Face.triangle(20, 21, 22), Face.triangle(20, 22, 23))).toMesh();
+    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, -1, 0, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, -1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, 1, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, 1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, -1, 0, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, -1, 0, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, -0.5, -1, 0, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, -1, 0, 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 1, 0, 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, 1, 0, 0, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, 1, 0, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 1, 0, 0, 1, 1))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
     return res;
   }
 
   static modelSkybox() {
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, 1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, 1, 0, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, 1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, 1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, -1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, -1, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, -1, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, -1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, 1, 0, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 1, 0, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, -0.5, 1, 0, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 1, 0, 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, -1, 0, 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, -1, 0, 0, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, -1, 0, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, -1, 0, 0, 1, 1))), Dut.list(Face.triangle(0, 2, 1), Face.triangle(0, 3, 2), Face.triangle(4, 6, 5), Face.triangle(4, 7, 6), Face.triangle(8, 10, 9), Face.triangle(8, 11, 10), Face.triangle(12, 14, 13), Face.triangle(12, 15, 14), Face.triangle(16, 18, 17), Face.triangle(16, 19, 18), Face.triangle(20, 22, 21), Face.triangle(20, 23, 22))).toMesh();
+    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, 1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, 1, 0, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, 1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, 1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, -1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, -1, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, -1, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, -1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, 1, 0, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 1, 0, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, -0.5, 1, 0, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 1, 0, 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, -1, 0, 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, -1, 0, 0, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, -1, 0, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, -1, 0, 0, 1, 1))), Dut.list(UnpackedMeshFace.triangle(0, 2, 1), UnpackedMeshFace.triangle(0, 3, 2), UnpackedMeshFace.triangle(4, 6, 5), UnpackedMeshFace.triangle(4, 7, 6), UnpackedMeshFace.triangle(8, 10, 9), UnpackedMeshFace.triangle(8, 11, 10), UnpackedMeshFace.triangle(12, 14, 13), UnpackedMeshFace.triangle(12, 15, 14), UnpackedMeshFace.triangle(16, 18, 17), UnpackedMeshFace.triangle(16, 19, 18), UnpackedMeshFace.triangle(20, 22, 21), UnpackedMeshFace.triangle(20, 23, 22))).toMesh();
     return res;
   }
 
   static modelBoxDeformed1() {
     let en = Vec2.create(1, -1).normalize();
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(1.0, 0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(1.0, 0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, -1, 0, 1), Vertex.floatValues(1.0, 0.5, -0.5, 0, 0, -1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1, 1, 0), Vertex.floatValues(1.0, 0.5, 0.5, 0, 0, 1, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, 1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, -1, 0, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, -1, 0, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, -0.5, -1, 0, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, -1, 0, 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, en.x(), en.y(), 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, en.x(), en.y(), 0, 0, 0), Vertex.floatValues(1.0, 0.5, -0.5, en.x(), en.y(), 0, 1, 0), Vertex.floatValues(1.0, 0.5, 0.5, en.x(), en.y(), 0, 1, 1))), Dut.list(Face.triangle(0, 1, 2), Face.triangle(0, 2, 3), Face.triangle(4, 5, 6), Face.triangle(4, 6, 7), Face.triangle(8, 9, 10), Face.triangle(8, 10, 11), Face.triangle(12, 13, 14), Face.triangle(12, 14, 15), Face.triangle(16, 17, 18), Face.triangle(16, 18, 19), Face.triangle(20, 21, 22), Face.triangle(20, 22, 23))).toMesh();
+    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(1.0, 0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(1.0, 0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, -1, 0, 1), Vertex.floatValues(1.0, 0.5, -0.5, 0, 0, -1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1, 1, 0), Vertex.floatValues(1.0, 0.5, 0.5, 0, 0, 1, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, 1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, -1, 0, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, -1, 0, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, -0.5, -1, 0, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, -1, 0, 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, en.x(), en.y(), 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, en.x(), en.y(), 0, 0, 0), Vertex.floatValues(1.0, 0.5, -0.5, en.x(), en.y(), 0, 1, 0), Vertex.floatValues(1.0, 0.5, 0.5, en.x(), en.y(), 0, 1, 1))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
     return res;
   }
 
   static modelBoxDeformed2() {
     let en = Vec2.create(-1, -1).normalize();
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(-1.0, 0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(-1.0, 0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1, 0, 0), Vertex.floatValues(-1.0, 0.5, -0.5, 0, 0, -1, 0, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, -1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, 1, 1, 1), Vertex.floatValues(-1.0, 0.5, 0.5, 0, 0, 1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, en.x(), en.y(), 0, 0, 1), Vertex.floatValues(-1.0, 0.5, 0.5, en.x(), en.y(), 0, 1, 1), Vertex.floatValues(-1.0, 0.5, -0.5, en.x(), en.y(), 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, en.x(), en.y(), 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 1, 0, 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, 1, 0, 0, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, 1, 0, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 1, 0, 0, 1, 1))), Dut.list(Face.triangle(0, 1, 2), Face.triangle(0, 2, 3), Face.triangle(4, 5, 6), Face.triangle(4, 6, 7), Face.triangle(8, 9, 10), Face.triangle(8, 10, 11), Face.triangle(12, 13, 14), Face.triangle(12, 14, 15), Face.triangle(16, 17, 18), Face.triangle(16, 18, 19), Face.triangle(20, 21, 22), Face.triangle(20, 22, 23))).toMesh();
+    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(-1.0, 0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(-1.0, 0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1, 0, 0), Vertex.floatValues(-1.0, 0.5, -0.5, 0, 0, -1, 0, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, -1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, 1, 1, 1), Vertex.floatValues(-1.0, 0.5, 0.5, 0, 0, 1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, en.x(), en.y(), 0, 0, 1), Vertex.floatValues(-1.0, 0.5, 0.5, en.x(), en.y(), 0, 1, 1), Vertex.floatValues(-1.0, 0.5, -0.5, en.x(), en.y(), 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, en.x(), en.y(), 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 1, 0, 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, 1, 0, 0, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, 1, 0, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 1, 0, 0, 1, 1))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
     return res;
   }
 
 }
 classRegistry.BoxMeshFactory = BoxMeshFactory;
-class PlayUis {
-  static ARROW_UP = UiComponentTrait.of("ARROW_UP");
-  static ARROW_DOWN = UiComponentTrait.of("ARROW_DOWN");
-  static ARROW_LEFT = UiComponentTrait.of("ARROW_LEFT");
-  static ARROW_RIGHT = UiComponentTrait.of("ARROW_RIGHT");
-  static BRAKE = UiComponentTrait.of("BRAKE");
-  static PUNCH = UiComponentTrait.of("PUNCH");
-  static WALK_RUN = UiComponentTrait.of("WALK_RUN");
-  constructor() {
-  }
-
-  getClass() {
-    return "PlayUis";
-  }
-
-  static createUiSizeFnc() {
-    return UiSizeFncs.identity();
-  }
-
-  static createDefaultStyler() {
-    let btnKey = UiComponentStyleKey.plain(UiComponentType.BUTTON);
-    let xsBtnKey = btnKey.plusTrait(UiComponentTrait.XS);
-    let toggleBtnKey = UiComponentStyleKey.plain(UiComponentType.TOGGLE_BUTTON);
-    let xsToggleBtnKey = toggleBtnKey.plusTrait(UiComponentTrait.XS);
-    return DefaultUiStyler.create().setH1Font(FontId.of("kenny-thick-30")).setH2Font(FontId.of("kenny-thick-26")).setH3Font(FontId.of("kenny-thick-24")).setExtraLargeTextFont(FontId.of("kenny-mini-22")).setLargeTextFont(FontId.of("kenny-mini-20")).setMediumTextFont(FontId.of("kenny-mini-18")).setSmallTextFont(FontId.of("kenny-mini-16")).setButtonLabelFont(FontId.of("kenny-mini-18")).setFieldLabelFont(FontId.of("kenny-mini-16")).setFieldValueFont(FontId.of("kenny-mini-16")).setSelectItemTextFont(FontId.of("kenny-mini-18")).setSelectItemHeight(20).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_UP), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-up-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-up-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-up-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_DOWN), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-down-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-down-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-down-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_LEFT), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-left-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-left-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-left-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_RIGHT), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-right-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-right-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-right-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(btnKey.plusTrait(UiComponentTrait.S), btnKey.plusTrait(PlayUis.BRAKE), UiComponentStyle.create())).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.PUNCH), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-punch-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-punch-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-punc-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsToggleBtnKey, toggleBtnKey.plusTrait(PlayUis.WALK_RUN), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.OFF_TEXTURE, TextureId.of("button-walk-up"), UiComponentStylePropertyKey.ON_TEXTURE, TextureId.of("button-run-down")))));
-  }
-
-  static create916Panel() {
-    return Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setClipRegion(false).setRegionFnc((t) => {
-  if (t.aspect()>9/16) {
-    return Rect2.create(t.width()/2-(t.height()*9/16)/2, 0, t.height()*9/16, t.height());
-  }
-  else {
-    return Rect2.create(0, 0, t.width(), t.height());
-  }
-});
-  }
-
-  static createExitButton(action) {
-    return Button.create().addTrait(UiComponentTrait.CROSS).setRegionFnc(UiRegionFncs.rightTop(30, 0, 30, 30)).addOnClickAction(action);
-  }
-
-  static createPauseButton(action) {
-    return Button.create().addTrait(UiComponentTrait.HAMBURGER).setRegionFnc(UiRegionFncs.rightTop(30, 0, 30, 30)).addOnClickAction(action);
-  }
-
-}
-classRegistry.PlayUis = PlayUis;
-class CharacterController extends UiComponent {
-  joystick;
-  runButton;
-  punchButton;
+class CustomLabel extends UiComponent {
+  container;
+  text;
+  posFnc;
+  font;
+  alignment;
+  containerSize;
+  pos;
   constructor() {
     super();
   }
 
   getClass() {
-    return "CharacterController";
+    return "CustomLabel";
   }
 
   guardInvariants() {
   }
 
-  getDir() {
-    return this.joystick.getDir();
-  }
-
-  isRun() {
-    return this.runButton.isToggledOn();
-  }
-
-  isPunch() {
-    return this.punchButton.isDown();
-  }
-
   init(container) {
-    this.joystick.init(container);
-    this.runButton.init(container);
-    this.punchButton.init(container);
+    this.container = container;
   }
 
   move(dt) {
-    this.joystick.move(dt);
-    this.runButton.move(dt);
-    this.punchButton.move(dt);
   }
 
   draw(painter) {
-    this.joystick.draw(painter);
-    this.runButton.draw(painter);
-    this.punchButton.draw(painter);
+    let color = null;
+    painter.drawText(this.text, this.pos, this.alignment, this.font, color);
   }
 
   onContainerResize(size) {
-    this.joystick.onContainerResize(size);
-    this.runButton.onContainerResize(size);
-    this.punchButton.onContainerResize(size);
+    this.containerSize = size;
+    this.pos = Functions.apply(this.posFnc, size);
   }
 
-  onTouchStart(id, pos, size) {
-    this.joystick.onTouchStart(id, pos, size);
-    this.runButton.onTouchStart(id, pos, size);
-    this.punchButton.onTouchStart(id, pos, size);
-    return false;
+  getText() {
+    return this.text;
   }
 
-  onTouchMove(id, pos, size) {
-    this.joystick.onTouchMove(id, pos, size);
-    this.runButton.onTouchMove(id, pos, size);
-    this.punchButton.onTouchMove(id, pos, size);
-    return false;
+  setText(text) {
+    Guard.notNull(text, "text cannot be null");
+    this.text = text;
+    return this;
   }
 
-  onKeyPressed(key) {
-    this.joystick.onKeyPressed(key);
-    this.runButton.onKeyPressed(key);
-    this.punchButton.onKeyPressed(key);
-    return false;
+  getPosFnc() {
+    return this.posFnc;
   }
 
-  onKeyReleased(key) {
-    this.joystick.onKeyReleased(key);
-    this.runButton.onKeyReleased(key);
-    this.punchButton.onKeyReleased(key);
-    return false;
+  setPosFnc(posFnc) {
+    Guard.notNull(posFnc, "posFnc cannot be null");
+    this.posFnc = posFnc;
+    this.onContainerResize(this.containerSize);
+    return this;
   }
 
-  onTouchEnd(id, pos, size, cancel) {
-    this.joystick.onTouchEnd(id, pos, size, cancel);
-    this.runButton.onTouchEnd(id, pos, size, cancel);
-    this.punchButton.onTouchEnd(id, pos, size, cancel);
-    return false;
+  getFont() {
+    return this.font;
+  }
+
+  setFont(font) {
+    Guard.notNull(font, "font cannot be null");
+    this.font = font;
+    return this;
+  }
+
+  getAlignment() {
+    return this.alignment;
+  }
+
+  setAlignment(alignment) {
+    Guard.notNull(alignment, "alignment cannot be null");
+    this.alignment = alignment;
+    return this;
   }
 
   toString() {
   }
 
-  static create(drivers) {
-    Guard.beTrue(drivers.isDriverAvailable("TouchDriver"), "touch driver is not available");
-    let res = new CharacterController();
-    res.joystick = Joystick.create().setRegionFnc((s) => {
-  if (s.width()>s.height()) {
-    let h5 = s.height()*0.05;
-    let h30 = s.height()*0.3;
-    let size = FMath.clamp(h30, 1, s.width()*0.5-1.5*h5);
-    return Rect2.create(h5, s.height()-h5-size, size, size);
-  }
-  else {
-    let h2 = s.height()*0.02;
-    let h5 = s.height()*0.05;
-    let h20 = s.height()*0.2;
-    let size = FMath.clamp(h20, 1, s.width()*0.5-1.5*h5);
-    return Rect2.create(h2, s.height()-h5-size, size, size);
-  }
-}).setKeyCodeMatchers(KeyCodeMatchers.arrowUpOrW(), KeyCodeMatchers.arrowDownOrS(), KeyCodeMatchers.arrowLeftOrA(), KeyCodeMatchers.arrowRightOrD());
-    res.runButton = ToggleButton.create().addTrait(PlayUis.WALK_RUN).setRegionFnc((s) => {
-  if (s.width()>s.height()) {
-    let h5 = s.height()*0.05;
-    let h7 = s.height()*0.07;
-    let h15 = s.height()*0.15;
-    let h20 = s.height()*0.2;
-    let punchSize = FMath.clamp(h20, 1, s.width()*0.25-h5);
-    let size = FMath.clamp(h15, 1, s.width()*0.25-h7);
-    return Rect2.create(s.width()-punchSize-2*h5-size, s.height()-h5-size, size, size);
-  }
-  else {
-    let h2 = s.height()*0.02;
-    let h5 = s.height()*0.05;
-    let h7 = s.height()*0.07;
-    let h15 = s.height()*0.15;
-    let h20 = s.height()*0.2;
-    let punchSize = FMath.clamp(h20, 1, s.width()*0.25-h5);
-    let size = FMath.clamp(h15, 1, s.width()*0.25-h7);
-    return Rect2.create(s.width()-punchSize-2*h2-size, s.height()-h5-size, size, size);
-  }
-}).setKeyCodeMatcher(KeyCodeMatchers.shift());
-    res.punchButton = Button.create().addTrait(PlayUis.PUNCH).setRegionFnc(UiRegionFncs.rightBottom(200, 220, 150, 150)).setRegionFnc((s) => {
-  if (s.width()>s.height()) {
-    let h5 = s.height()*0.05;
-    let h20 = s.height()*0.2;
-    let size = FMath.clamp(h20, 1, s.width()*0.25-h5);
-    return Rect2.create(s.width()-h5-size, s.height()-h5-size, size, size);
-  }
-  else {
-    let h2 = s.height()*0.02;
-    let h5 = s.height()*0.05;
-    let h20 = s.height()*0.2;
-    let size = FMath.clamp(h20, 1, s.width()*0.25-h5);
-    return Rect2.create(s.width()-h2-size, s.height()-h5-size, size, size);
-  }
-}).setKeyCodeMatcher(KeyCodeMatchers.control());
+  static create() {
+    let res = new CustomLabel();
+    res.text = "";
+    res.alignment = TextAlignment.CENTER;
+    res.posFnc = UiPosFncs.center();
+    res.font = FontId.DEFAULT;
+    res.containerSize = Size2.create(1, 1);
+    res.pos = Functions.apply(res.posFnc, res.containerSize);
     res.guardInvariants();
     return res;
   }
 
 }
-classRegistry.CharacterController = CharacterController;
-class DemoHitMessage {
-  pos;
-  dir;
-  impulse;
+classRegistry.CustomLabel = CustomLabel;
+class FreeCameraAspectDisplayListener {
+  camera;
   constructor() {
   }
 
   getClass() {
-    return "DemoHitMessage";
+    return "FreeCameraAspectDisplayListener";
+  }
+
+  guardInvariants() {
+  }
+
+  onDisplayResize(size) {
+    let aspect = size.aspect();
+    let fovy = aspect>=1?FMath.toRadians(60):FMath.toRadians(90);
+    this.camera.setPersp(fovy, aspect, 1.0, 50.0);
+  }
+
+  toString() {
+  }
+
+  static create(camera) {
+    let res = new FreeCameraAspectDisplayListener();
+    res.camera = camera;
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.FreeCameraAspectDisplayListener = FreeCameraAspectDisplayListener;
+class FreeCameraController {
+  initCamera;
+  pos;
+  rotX;
+  rotY;
+  moveSpeed;
+  rotSpeed;
+  gamePad;
+  constructor() {
+  }
+
+  getClass() {
+    return "FreeCameraController";
   }
 
   guardInvariants() {
@@ -37631,123 +39407,68 @@ class DemoHitMessage {
     return this.pos;
   }
 
-  getDir() {
-    return this.dir;
+  getTarget() {
+    let rxMat = Mat33.rotX(this.rotX);
+    let ryMat = Mat33.rotY(this.rotY);
+    return ryMat.mul(rxMat.mul(Vec3.create(0, 0, -1))).add(this.pos);
   }
 
-  getImpulse() {
-    return this.impulse;
+  getCamera() {
+    let rxMat = Mat33.rotX(this.rotX);
+    let ryMat = Mat33.rotY(this.rotY);
+    let target = ryMat.mul(rxMat.mul(Vec3.create(0, 0, -1))).add(this.pos);
+    let up = ryMat.mul(rxMat.mul(Vec3.create(0, 1, 0)));
+    return this.initCamera.lookAt(this.pos, target, up);
   }
 
-  static create(pos, dir, impulse) {
-    let res = new DemoHitMessage();
-    res.pos = pos;
-    res.dir = dir;
-    res.impulse = impulse;
-    res.guardInvariants();
-    return res;
+  move(dt) {
+    let moveDir = this.gamePad.getLeftDir();
+    let rotDir = this.gamePad.getRightDir();
+    let rxMat = Mat33.rotX(this.rotX);
+    let ryMat = Mat33.rotY(this.rotY);
+    let fwd = ryMat.mul(rxMat.mul(Vec3.create(0, 0, -1))).normalize().scale(moveDir.y()*this.moveSpeed*dt);
+    let right = ryMat.mul(rxMat.mul(Vec3.create(1, 0, 0))).normalize().scale(moveDir.x()*this.moveSpeed*dt);
+    this.pos = this.pos.add(fwd).add(right);
+    this.rotX = this.rotX+rotDir.y()*this.rotSpeed*dt;
+    if (this.rotX>FMath.PI/2) {
+      this.rotX = FMath.PI/2;
+    }
+    if (this.rotX<-FMath.PI/2) {
+      this.rotX = -FMath.PI/2;
+    }
+    this.rotY = this.rotY-rotDir.x()*this.rotSpeed*dt;
+    while (this.rotY>FMath.PI) {
+      this.rotY = this.rotY-2*FMath.PI;
+    }
+    while (this.rotY<-FMath.PI) {
+      this.rotY = this.rotY+2*FMath.PI;
+    }
   }
 
-}
-classRegistry.DemoHitMessage = DemoHitMessage;
-class PlayerCharacterInput {
-  dt;
-  dir;
-  punch;
-  run;
-  constructor() {
-  }
-
-  getClass() {
-    return "PlayerCharacterInput";
-  }
-
-  guardInvariants() {
-  }
-
-  getDt() {
-    return this.dt;
-  }
-
-  getDir() {
-    return this.dir;
-  }
-
-  isPunch() {
-    return this.punch;
-  }
-
-  isRun() {
-    return this.run;
-  }
-
-  hashCode() {
-    return Reflections.hashCode(this);
-  }
-
-  equals(obj) {
-    return Reflections.equals(this, obj);
+  setPersp(fovy, aspect, near, far) {
+    this.initCamera = this.initCamera.withPersp(fovy, aspect, near, far);
   }
 
   toString() {
   }
 
-  static create(dt, dir, punch, run) {
-    let res = new PlayerCharacterInput();
-    res.dt = dt;
-    res.dir = dir;
-    res.punch = punch;
-    res.run = run;
+  static create(initCamera, gamePad, moveSpeed, rotSpeed) {
+    let res = new FreeCameraController();
+    res.initCamera = initCamera;
+    res.pos = initCamera.getPos();
+    let fwd = Vec3.create(-initCamera.getView().m20(), -initCamera.getView().m21(), -initCamera.getView().m22());
+    let fwdxz = Vec2.create(fwd.x(), fwd.z()).normalize();
+    res.rotX = FMath.asin(fwd.y());
+    res.rotY = fwdxz.x()>=0?-FMath.acos(-fwdxz.y()):FMath.acos(-fwdxz.y());
+    res.moveSpeed = moveSpeed;
+    res.rotSpeed = rotSpeed;
+    res.gamePad = gamePad;
     res.guardInvariants();
     return res;
   }
 
 }
-classRegistry.PlayerCharacterInput = PlayerCharacterInput;
-class PunchableBehavior extends Behavior {
-  hit = false;
-  hitPos;
-  hitDir;
-  hitImpact;
-  impactMultiplier = 5;
-  constructor(key) {
-    super(key);
-  }
-
-  getClass() {
-    return "PunchableBehavior";
-  }
-
-  guardInvariants() {
-  }
-
-  move(dt, inputs) {
-    if (!this.hit) {
-      return ;
-    }
-    this.hit = false;
-    let rb = this.actor().getComponent("RigidBodyComponent");
-    rb.applyForce(this.hitPos, this.hitDir.scale(this.hitImpact*this.impactMultiplier));
-  }
-
-  onMessage(message) {
-    if (message.typeEquals(ActorMessageType.HIT_RECEIVED)) {
-      let hitMessage = message.getPayload("DemoHitMessage");
-      this.hitPos = hitMessage.getPos();
-      this.hitDir = hitMessage.getDir();
-      this.hitImpact = hitMessage.getImpulse();
-      this.hit = true;
-    }
-  }
-
-  static create(key) {
-    let res = new PunchableBehavior(key);
-    res.guardInvariants();
-    return res;
-  }
-
-}
-classRegistry.PunchableBehavior = PunchableBehavior;
+classRegistry.FreeCameraController = FreeCameraController;
 class BreakableSphereBehavior extends Behavior {
   numPieces = 10;
   radiusFactor = 0.3;
@@ -37807,6 +39528,530 @@ class BreakableSphereBehavior extends Behavior {
 
 }
 classRegistry.BreakableSphereBehavior = BreakableSphereBehavior;
+class CarWheelJointComponent extends RigidBodyJointComponent {
+  localCarPos;
+  localCarUp;
+  localCarRight;
+  localWheelPos;
+  localWheelRight;
+  carBody;
+  wheelBody;
+  collisionExclusions;
+  initDone = false;
+  config;
+  damp = 0.1;
+  suspensionStiffness = 200;
+  suspensionDamp = 10;
+  suspensionLastDir = Vec3.UP;
+  maxForwardTorque = 50;
+  maxReverseTorque = 25;
+  maxBrakeTorque = 1.5;
+  cumBrake = 0;
+  engine = 0;
+  brake = 0;
+  maxSteer = FMath.PI_THIRD/2;
+  steerSpeed = FMath.PI_THIRD/2;
+  steer = 0;
+  currentSteer = 0;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "CarWheelJointComponent";
+  }
+
+  guardInvariants() {
+  }
+
+  init() {
+    this.initDone = true;
+    if (this.config==null) {
+      return ;
+    }
+    let car = this.world().actors().get(this.config.getCarActor());
+    let wheel = this.world().actors().get(this.config.getWheelActor());
+    this.carBody = car.getComponent("RigidBodyComponent");
+    this.wheelBody = wheel.getComponent("RigidBodyComponent");
+    let globalRight = this.config.getForward().crossAndNormalize(this.config.getUp());
+    this.localCarPos = this.carBody.toLocal(this.config.getPos());
+    this.localCarUp = this.carBody.toLocalRot(this.config.getUp()).normalize();
+    this.localCarRight = this.carBody.toLocalRot(globalRight).normalize();
+    this.localWheelPos = this.wheelBody.toLocal(this.config.getPos());
+    this.localWheelRight = this.wheelBody.toLocalRot(globalRight).normalize();
+    this.collisionExclusions = Dut.immutableSet(CollisionExclusion.create(this.config.getCarActor(), this.config.getWheelActor()));
+    this.broadcastDomainUpdate(ActorDomain.COLLISION_EXCLUSION, false);
+    this.config = null;
+  }
+
+  move(dt, inputs) {
+    let wheelRight = this.wheelBody.toGlobalRot(this.localWheelRight);
+    let wheelRotVel = this.wheelBody.getAngularVelocity().dot(wheelRight);
+    this.wheelBody.applyTorque(wheelRight.scale(-this.damp*wheelRotVel));
+    let etq = this.engine>=0?this.engine*this.maxForwardTorque:this.engine*this.maxReverseTorque;
+    this.wheelBody.applyTorque(wheelRight.scale(-etq));
+    let carPos = this.carBody.toGlobal(this.localCarPos);
+    let carVel = this.carBody.getPointVelocity(carPos);
+    let wheelPos = this.wheelBody.toGlobal(this.localWheelPos);
+    let wheelVel = this.wheelBody.getPointVelocity(wheelPos);
+    let pDiff = wheelPos.sub(carPos);
+    let dir = pDiff.sqrMag()>0.0001?pDiff.normalize():this.suspensionLastDir;
+    let vDiff = wheelVel.sub(carVel).dot(dir);
+    let fmag = this.suspensionStiffness*pDiff.mag()+vDiff*this.suspensionDamp;
+    this.carBody.applyForce(carPos, dir.scale(fmag));
+    this.wheelBody.applyForce(wheelPos, dir.scale(-fmag));
+    this.suspensionLastDir = dir;
+    let tgtTurn = -this.steer*this.maxSteer;
+    if (this.currentSteer<tgtTurn) {
+      this.currentSteer = Math.min(this.maxSteer, this.currentSteer+dt*this.steerSpeed);
+    }
+    else if (this.currentSteer>tgtTurn) {
+      this.currentSteer = Math.max(-this.maxSteer, this.currentSteer-dt*this.steerSpeed);
+    }
+  }
+
+  getRigidBodyA() {
+    return this.carBody;
+  }
+
+  getRigidBodyB() {
+    return this.wheelBody;
+  }
+
+  solveVelocities(configuration, iteration) {
+    let res = false;
+    let carPos = this.carBody.toGlobal(this.localCarPos);
+    let carUp = this.carBody.toGlobalRot(this.localCarUp);
+    let carRight = this.carBody.toGlobalRot(Quaternion.rot(this.localCarUp, this.currentSteer).rotate(this.localCarRight));
+    let wheelPos = this.wheelBody.toGlobal(this.localWheelPos);
+    let wheelRight = this.wheelBody.toGlobalRot(this.localWheelRight);
+    let wheelProjPos = Geometry3.projectToLine(carPos, carUp, wheelPos);
+    let wheelProjVel = this.carBody.getPointVelocity(wheelProjPos);
+    let wheelVel = this.wheelBody.getPointVelocity(wheelPos);
+    let nextWheelProjPos = wheelProjPos.addScaled(wheelProjVel, configuration.getTimeStep());
+    let nextWheelPos = wheelPos.addScaled(wheelVel, configuration.getTimeStep());
+    let pivotDiff = nextWheelPos.sub(nextWheelProjPos).scale(1/configuration.getTimeStep());
+    pivotDiff = pivotDiff.subScaled(carUp, pivotDiff.dot(carUp));
+    let pivotMag = pivotDiff.mag();
+    if (pivotMag>=configuration.getVelError()) {
+      let normal = pivotDiff.normalize();
+      let uinefCar = this.carBody.getImpulseEffectOnPoint(wheelProjPos, normal, wheelProjPos);
+      let uinefWheel = this.wheelBody.getImpulseEffectOnPoint(wheelPos, normal, wheelPos);
+      let uinefnorm1 = normal.dot(uinefCar);
+      let uinefnorm2 = normal.dot(uinefWheel);
+      let uinefnorm = uinefnorm1+uinefnorm2;
+      let normimmag = pivotMag/uinefnorm;
+      Guard.notNegative(normimmag, "normimmag cannot be negative: %s", normimmag);
+      this.carBody.applyImpulse(wheelProjPos, normal.scale(normimmag));
+      this.wheelBody.applyImpulse(wheelPos, normal.scale(-normimmag));
+      if (normimmag>configuration.getImpulseError()) {
+        res = true;
+      }
+    }
+    let carSidePos = wheelProjPos.add(carRight);
+    let wheelSidePos = wheelPos.add(wheelRight);
+    let carSideVel = this.carBody.getPointVelocity(carSidePos);
+    let wheelSideVel = this.wheelBody.getPointVelocity(wheelSidePos);
+    let nextCarSidePos = carSidePos.addScaled(carSideVel, configuration.getTimeStep());
+    let nextWheelSidePos = wheelSidePos.addScaled(wheelSideVel, configuration.getTimeStep());
+    let sideDiff = nextWheelSidePos.sub(nextCarSidePos).scale(1/configuration.getTimeStep());
+    sideDiff = sideDiff.subScaled(carUp, sideDiff.dot(carUp));
+    let sideMag = sideDiff.mag();
+    if (sideMag>=configuration.getVelError()) {
+      let normal = sideDiff.normalize();
+      let uinefCar = this.carBody.getImpulseEffectOnPoint(carSidePos, normal, carSidePos);
+      let uinefWheel = this.wheelBody.getImpulseEffectOnPoint(wheelSidePos, normal, wheelSidePos);
+      let uinefnorm1 = normal.dot(uinefCar);
+      let uinefnorm2 = normal.dot(uinefWheel);
+      let uinefnorm = uinefnorm1+uinefnorm2;
+      let normimmag = sideMag/uinefnorm;
+      Guard.notNegative(normimmag, "normimmag cannot be negative: %s", normimmag);
+      this.carBody.applyImpulse(carSidePos, normal.scale(normimmag));
+      this.wheelBody.applyImpulse(wheelSidePos, normal.scale(-normimmag));
+      if (normimmag>configuration.getImpulseError()) {
+        res = true;
+      }
+    }
+    if (this.brake>0&&this.maxBrakeTorque>0) {
+      if (iteration==0) {
+        this.cumBrake = 0;
+      }
+      let wheelAngVel = this.wheelBody.getAngularVelocity();
+      let wheelAngVelProj = wheelRight.scale(wheelRight.dot(wheelAngVel));
+      let unitBrakeEfect = this.wheelBody.getInverseInertia().mul(wheelRight);
+      let btq = wheelAngVelProj.dot(wheelRight)/unitBrakeEfect.dot(wheelRight);
+      let targetBrakeTq = this.brake*this.maxBrakeTorque;
+      if (btq>=0) {
+        btq = FMath.min(btq, targetBrakeTq-this.cumBrake);
+      }
+      else {
+        btq = FMath.max(btq, -targetBrakeTq-this.cumBrake);
+      }
+      this.wheelBody.applyTorqueImpulse(wheelRight.scale(-btq));
+      this.cumBrake = this.cumBrake+btq;
+      if (btq>configuration.getImpulseError()) {
+        res = true;
+      }
+    }
+    return res;
+  }
+
+  getCollisionExclusions() {
+    return this.collisionExclusions;
+  }
+
+  setDamp(damp) {
+    this.damp = damp;
+    return this;
+  }
+
+  setSuspensionStiffness(suspensionStiffness) {
+    Guard.beTrue(suspensionStiffness>=0, "suspensionStiffness must be >= 0");
+    this.suspensionStiffness = suspensionStiffness;
+    return this;
+  }
+
+  setSuspensionDamp(suspensionDamp) {
+    Guard.beTrue(suspensionDamp>=0, "suspensionDamp must be >= 0");
+    this.suspensionDamp = suspensionDamp;
+    return this;
+  }
+
+  setMaxForwardTorque(maxForwardTorque) {
+    Guard.beTrue(maxForwardTorque>=0, "maxForwardTorque must be >= 0");
+    this.maxForwardTorque = maxForwardTorque;
+    return this;
+  }
+
+  setMaxReverseTorque(maxReverseTorque) {
+    Guard.beTrue(maxReverseTorque>=0, "maxReverseTorque must be >= 0");
+    this.maxReverseTorque = maxReverseTorque;
+    return this;
+  }
+
+  setMaxBrakeTorque(maxBrakeTorque) {
+    Guard.beTrue(maxBrakeTorque>=0, "maxBrakeTorque must be >= 0");
+    this.maxBrakeTorque = maxBrakeTorque;
+    return this;
+  }
+
+  setEngine(engine) {
+    Guard.beTrue(engine>=-1&&engine<=1, "engine must be in [-1, 1] interval");
+    this.engine = engine;
+    return this;
+  }
+
+  setBrake(brake) {
+    Guard.beTrue(brake>=0&&brake<=1, "brake must be in [0, 1] interval");
+    this.brake = brake;
+    return this;
+  }
+
+  setMaxSteer(maxSteer) {
+    Guard.beTrue(maxSteer>=0, "maxSteer must be >= 0");
+    this.maxSteer = maxSteer;
+    return this;
+  }
+
+  setSteerSpeed(steerSpeed) {
+    Guard.beTrue(steerSpeed>=0, "steerSpeed must be >= 0");
+    this.steerSpeed = steerSpeed;
+    return this;
+  }
+
+  setSteer(steer) {
+    Guard.beTrue(steer>=-1&&steer<=1, "steer must be in [-1, 1] interval");
+    this.steer = steer;
+    return this;
+  }
+
+  setJoint() {
+    if (arguments.length===1&&arguments[0] instanceof CarWheelJointConfig) {
+      return this.setJoint_1_CarWheelJointConfig(arguments[0]);
+    }
+    else if (arguments.length===5&& typeof arguments[0]==="string"&& typeof arguments[1]==="string"&&arguments[2] instanceof Vec3&&arguments[3] instanceof Vec3&&arguments[4] instanceof Vec3) {
+      return this.setJoint_5_string_string_Vec3_Vec3_Vec3(arguments[0], arguments[1], arguments[2], arguments[3], arguments[4]);
+    }
+    else {
+      throw new Error("ambiguous overload");
+    }
+  }
+
+  setJoint_1_CarWheelJointConfig(config) {
+    this.config = config;
+    if (this.initDone) {
+      this.init();
+    }
+    return this;
+  }
+
+  setJoint_5_string_string_Vec3_Vec3_Vec3(carActor, wheelActor, pos, forward, up) {
+    return this.setJoint(CarWheelJointConfig.create(ActorId.of(carActor), ActorId.of(wheelActor), pos, forward, up));
+  }
+
+  renderDebug(renderer, request) {
+    if (!request.hasDebugRenderRealm(DebugRenderRealm.JOINT)) {
+      return ;
+    }
+    let carPos = this.carBody.toGlobal(this.localCarPos);
+    let carUp = this.carBody.toGlobal(this.localCarPos.add(this.localCarUp));
+    let carRight = this.carBody.toGlobal(this.localCarPos.add(this.localCarRight));
+    let wheelPos = this.wheelBody.toGlobal(this.localWheelPos);
+    let wheelRight = this.wheelBody.toGlobal(this.localWheelPos.add(this.localWheelRight));
+    DebugRendering.sphere(renderer, carPos, 0.3, Rgb.BLUE);
+    DebugRendering.sphere(renderer, wheelPos, 0.3, Rgb.BLUE);
+    DebugRendering.line(renderer, carPos, wheelPos, Rgb.BLUE);
+    DebugRendering.line(renderer, carPos, carUp, Rgb.BLUE);
+    DebugRendering.line(renderer, carPos, carRight, Rgb.BLUE);
+    DebugRendering.line(renderer, wheelPos, wheelRight, Rgb.BLUE);
+  }
+
+  toString() {
+  }
+
+  static create(key) {
+    let res = new CarWheelJointComponent(key);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.CarWheelJointComponent = CarWheelJointComponent;
+class CarWheelJointConfig {
+  carActor;
+  wheelActor;
+  pos;
+  forward;
+  up;
+  constructor() {
+  }
+
+  getClass() {
+    return "CarWheelJointConfig";
+  }
+
+  guardInvariants() {
+  }
+
+  getCarActor() {
+    return this.carActor;
+  }
+
+  getWheelActor() {
+    return this.wheelActor;
+  }
+
+  getPos() {
+    return this.pos;
+  }
+
+  getForward() {
+    return this.forward;
+  }
+
+  getUp() {
+    return this.up;
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
+  toString() {
+  }
+
+  static create(carActor, wheelActor, pos, forward, up) {
+    let res = new CarWheelJointConfig();
+    res.carActor = carActor;
+    res.wheelActor = wheelActor;
+    res.pos = pos;
+    res.forward = forward;
+    res.up = up;
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.CarWheelJointConfig = CarWheelJointConfig;
+class DemoHitMessage {
+  pos;
+  dir;
+  impulse;
+  constructor() {
+  }
+
+  getClass() {
+    return "DemoHitMessage";
+  }
+
+  guardInvariants() {
+  }
+
+  getPos() {
+    return this.pos;
+  }
+
+  getDir() {
+    return this.dir;
+  }
+
+  getImpulse() {
+    return this.impulse;
+  }
+
+  static create(pos, dir, impulse) {
+    let res = new DemoHitMessage();
+    res.pos = pos;
+    res.dir = dir;
+    res.impulse = impulse;
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.DemoHitMessage = DemoHitMessage;
+class FreeCameraBehavior extends Behavior {
+  moveDirInput = "moveDir";
+  rotDirInput = "rotDir";
+  moveSpeed = 3;
+  rotSpeed = 1;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "FreeCameraBehavior";
+  }
+
+  guardInvariants() {
+  }
+
+  move(dt, inputs) {
+    let moveDir = inputs.getVec2(this.moveDirInput, Vec2.ZERO);
+    let rotDir = inputs.getVec2(this.rotDirInput, Vec2.ZERO);
+    let tc = this.actor().getComponent("TransformComponent");
+    let rot = tc.getRot();
+    if (!moveDir.equals(Vec2.ZERO)) {
+      let fwd = rot.rotate(Vec3.create(0, 0, -1)).normalize().scale(moveDir.y()*this.moveSpeed*dt);
+      let right = rot.rotate(Vec3.create(1, 0, 0)).normalize().scale(moveDir.x()*this.moveSpeed*dt);
+      tc.move(fwd.add(right));
+    }
+    if (!rotDir.equals(Vec2.ZERO)) {
+      let fwd = rot.rotate(Vec3.create(0, 0, -1)).normalize();
+      let fwdxz = Vec2.create(fwd.x(), fwd.z()).normalize();
+      let rotX = FMath.asin(fwd.y())+rotDir.y()*this.rotSpeed*dt;
+      let rotY = (fwdxz.x()>=0?-FMath.acos(-fwdxz.y()):FMath.acos(-fwdxz.y()))-rotDir.x()*this.rotSpeed*dt;
+      let rx = Quaternion.rot(1, 0, 0, rotX);
+      let ry = Quaternion.rot(0, 1, 0, rotY);
+      tc.setRot(ry.mul(rx));
+    }
+  }
+
+  static create() {
+    if (arguments.length===1&&arguments[0] instanceof ComponentKey) {
+      return FreeCameraBehavior.create_1_ComponentKey(arguments[0]);
+    }
+    else if (arguments.length===5&&arguments[0] instanceof ComponentKey&& typeof arguments[1]==="string"&& typeof arguments[2]==="string"&& typeof arguments[3]==="number"&& typeof arguments[4]==="number") {
+      return FreeCameraBehavior.create_5_ComponentKey_string_string_number_number(arguments[0], arguments[1], arguments[2], arguments[3], arguments[4]);
+    }
+    else {
+      throw new Error("ambiguous overload");
+    }
+  }
+
+  static create_1_ComponentKey(key) {
+    let res = new FreeCameraBehavior(key);
+    res.guardInvariants();
+    return res;
+  }
+
+  static create_5_ComponentKey_string_string_number_number(key, moveDirInput, rotDirInput, moveSpeed, rotSpeed) {
+    let res = new FreeCameraBehavior(key);
+    res.moveDirInput = moveDirInput;
+    res.rotDirInput = rotDirInput;
+    res.moveSpeed = moveSpeed;
+    res.rotSpeed = rotSpeed;
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.FreeCameraBehavior = FreeCameraBehavior;
+class NpcCharacterBehavior extends Behavior {
+  animationPlayer;
+  transform;
+  model;
+  rigidBody;
+  state;
+  walkForce = 20;
+  runForce = 40;
+  groundFriction = 10;
+  turnSpeed = 4*FMath.PI;
+  punchImpact = 7;
+  turn = 0;
+  constructor(key) {
+    super(key);
+    let idle = MeshAnimation.create(MeshAnimationKey.of("idle"), 30, 60, true).withClip(Clip.simple(0, 1, 0));
+    let walk = MeshAnimation.create(MeshAnimationKey.of("walk"), 30, 30, true).withClip(Clip.simple(2, 3, 4, 5, 6, 2));
+    let run = MeshAnimation.create(MeshAnimationKey.of("run"), 30, 30, true).withClip(Clip.simple(7, 8, 9, 10, 11, 12, 13, 7));
+    let punch = MeshAnimation.create(MeshAnimationKey.of("punch"), 30, 15, false).withClip(Clip.simple(14, 15, 16, 17, 18)).plusTrigger(13, "punch");
+    let hit = MeshAnimation.create(MeshAnimationKey.of("hit"), 30, 10, false).withClip(Clip.simple(19, 20, 19));
+    this.animationPlayer = MeshAnimationPlayer.create(MeshAnimationCollection.empty().plusAnimation(idle).plusAnimation(walk).plusAnimation(run).plusAnimation(punch).plusAnimation(hit), MeshAnimationKey.of("idle"));
+    this.state = this.stateIdle.bind(this);
+  }
+
+  getClass() {
+    return "NpcCharacterBehavior";
+  }
+
+  guardInvariants() {
+  }
+
+  init() {
+    this.transform = this.actor().getComponent("TransformComponent");
+    this.model = this.actor().getComponent("ModelComponent");
+    this.rigidBody = this.actor().getComponent("RigidBodyComponent");
+  }
+
+  move(dt, inputs) {
+    this.rigidBody.applyForce(this.transform.getPos(), Vec3.create(-this.groundFriction*this.rigidBody.getMass()*this.rigidBody.getVelocity().x(), 0, -this.groundFriction*this.rigidBody.getMass()*this.rigidBody.getVelocity().z()));
+    this.state(null);
+    let step = this.animationPlayer.move(dt);
+    this.model.setInterpolation(step.getInterpolation());
+    this.transform.setRot(Quaternion.rotY(this.turn));
+  }
+
+  onMessage(message) {
+    if (message.typeEquals(ActorMessageType.HIT_RECEIVED)) {
+      this.state = this.stateHit.bind(this);
+    }
+  }
+
+  stateIdle(v) {
+    this.animationPlayer.play(MeshAnimationKey.of("idle"), MeshAnimationPlayConfig.PLAY);
+    return null;
+  }
+
+  stateHit(v) {
+    this.animationPlayer.play(MeshAnimationKey.of("hit"), MeshAnimationPlayConfig.PLAY);
+    if (this.animationPlayer.isEnd()) {
+      this.state = this.stateIdle.bind(this);
+    }
+    return null;
+  }
+
+  static create(key) {
+    let res = new NpcCharacterBehavior(key);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.NpcCharacterBehavior = NpcCharacterBehavior;
 class PlayerCharacterBehavior extends Behavior {
   static JOYSTICK_SENSITIVITY = 1e-5;
   static FWD = Vec3.create(0, 0, -1);
@@ -38050,19 +40295,117 @@ class PlayerCharacterBehavior extends Behavior {
 
 }
 classRegistry.PlayerCharacterBehavior = PlayerCharacterBehavior;
-class RigidBodyApp06 extends TyracornScreen {
+class PlayerCharacterInput {
+  dt;
+  dir;
+  punch;
+  run;
+  constructor() {
+  }
+
+  getClass() {
+    return "PlayerCharacterInput";
+  }
+
+  guardInvariants() {
+  }
+
+  getDt() {
+    return this.dt;
+  }
+
+  getDir() {
+    return this.dir;
+  }
+
+  isPunch() {
+    return this.punch;
+  }
+
+  isRun() {
+    return this.run;
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
+  toString() {
+  }
+
+  static create(dt, dir, punch, run) {
+    let res = new PlayerCharacterInput();
+    res.dt = dt;
+    res.dir = dir;
+    res.punch = punch;
+    res.run = run;
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.PlayerCharacterInput = PlayerCharacterInput;
+class PunchableBehavior extends Behavior {
+  hit = false;
+  hitPos;
+  hitDir;
+  hitImpact;
+  impactMultiplier = 5;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "PunchableBehavior";
+  }
+
+  guardInvariants() {
+  }
+
+  move(dt, inputs) {
+    if (!this.hit) {
+      return ;
+    }
+    this.hit = false;
+    let rb = this.actor().getComponent("RigidBodyComponent");
+    rb.applyForce(this.hitPos, this.hitDir.scale(this.hitImpact*this.impactMultiplier));
+  }
+
+  onMessage(message) {
+    if (message.typeEquals(ActorMessageType.HIT_RECEIVED)) {
+      let hitMessage = message.getPayload("DemoHitMessage");
+      this.hitPos = hitMessage.getPos();
+      this.hitDir = hitMessage.getDir();
+      this.hitImpact = hitMessage.getImpulse();
+      this.hit = true;
+    }
+  }
+
+  static create(key) {
+    let res = new PunchableBehavior(key);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.PunchableBehavior = PunchableBehavior;
+class RigidBodyDemo01 extends TyracornScreen {
   time = 0;
   world;
   inputs = InputCache.create();
   ui;
-  controller;
+  gamePad;
   paused = false;
   constructor() {
     super();
   }
 
   getClass() {
-    return "RigidBodyApp06";
+    return "RigidBodyDemo01";
   }
 
   move(drivers, screenManager, dt) {
@@ -38078,9 +40421,588 @@ class RigidBodyApp06 extends TyracornScreen {
   this.paused = false;
   this.ui.popLayer();
 }));
-      if (drivers.getPlatform().isExitable()) {
-        menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(150, 150, 30)).setText("Exit").addOnClickAction(UiEventActions.exitApp(screenManager)));
-      }
+      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(150, 150, 30)).setText("Exit").addOnClickAction(UiEventActions.showScreen(screenManager, new MenuScreen())));
+    }
+    gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    if (!this.paused) {
+      this.inputs.put("moveDir", this.gamePad.getLeftDir());
+      this.inputs.put("rotDir", this.gamePad.getRightDir());
+      this.world.move(dt, this.inputs);
+    }
+    this.world.render(RenderRequest.NORMAL);
+    gDriver.clearBuffers(BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    this.ui.move(dt);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
+  }
+
+  load(drivers, screenManager, properties) {
+    let res = new ArrayList();
+    let assets = drivers.getDriver("AssetManager");
+    res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
+    res.add(assets.resolveAsync(Path.of("asset:packages/box-01.tap")));
+    return res;
+  }
+
+  init(drivers, screenManager, properties) {
+    let assets = drivers.getDriver("AssetManager");
+    Fonts.prepareScaledFonts(assets, Dut.set(10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30));
+    let boxDiffuse = TextureId.of("tex_box_01_d");
+    let boxSpecular = TextureId.of("tex_box_01_s");
+    assets.put(MaterialId.of("brass"), Material.BRASS);
+    assets.put(MaterialId.of("box"), Material.SILVER.plusTexture(TextureAttachment.diffuse(boxDiffuse)).plusTexture(TextureAttachment.specular(boxSpecular)));
+    assets.put(MeshId.of("modelBox"), BoxMeshFactory.modelBox());
+    let groundModel = Model.simple(MeshId.of("modelBox"), MaterialId.of("brass"));
+    let groundModelId = ModelId.of("ground");
+    assets.put(groundModelId, groundModel);
+    let boxModel = Model.simple(MeshId.of("modelBox"), MaterialId.of("box"));
+    let boxModelId = ModelId.of("box");
+    assets.put(boxModelId, boxModel);
+    this.world = RigidBodyWorld.create(drivers);
+    let box1 = Actor.create("box-1").setName("box-1").addComponent(TransformComponent.create(ComponentKey.TRANSFORM)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(boxModelId)).addComponent(RotationBehavior.create(ComponentKey.of("ROTATION")));
+    this.world.actors().add(ActorId.ROOT, box1);
+    let box11 = Actor.create("box-1-1").setName("box-1-1").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0.5, 0.5, 0.5))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.scale(0.5, 0.5, 0.5)));
+    this.world.actors().add(box1.getId(), box11);
+    let box111 = Actor.create("box-1-1-1").setName("box-1-1-1").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0.25, 0.25, 0.25))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.scale(0.25, 0.25, 0.25)));
+    this.world.actors().add(box11.getId(), box111);
+    let box12 = Actor.create("box-1-2").setName("box-1-2").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(-0.5, 0.5, 0.5))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.scale(0.5, 0.5, 0.5)));
+    this.world.actors().add(box1.getId(), box12);
+    let box13 = Actor.create("box-1-3").setName("box-1-3").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0.5, 0.5, -0.5))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.scale(0.5, 0.5, 0.5)));
+    this.world.actors().add(box1.getId(), box13);
+    let box14 = Actor.create("box-1-4").setName("box-1-4").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(-0.5, 0.5, -0.5))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.scale(0.5, 0.5, 0.5)));
+    this.world.actors().add(box1.getId(), box14);
+    let light = Actor.create("light").setName("light").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(-7, 1, -4), Vec3.create(0.7, 0, 0.4), Vec3.create(1, 0, 0))).addComponent(LightComponent.create(ComponentKey.LIGHT_1).setType(LightType.DIRECTIONAL).setShadow(true).setAmbient(Rgb.gray(0.5)).setDiffuse(Rgb.gray(0.5)).setSpecular(Rgb.WHITE));
+    this.world.actors().add(ActorId.ROOT, light);
+    let camera = Actor.create("camera").setName("camera").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(1, 2, 7), Vec3.create(0.0, 0.0, 0.0), Vec3.create(0, 1, 0))).addComponent(CameraComponent.create(ComponentKey.CAMERA).setPersp(FMath.toRadians(60), 1, 0.5, 100.0)).addComponent(FreeCameraBehavior.create(ComponentKey.of("FREE_CAMERA"), "moveDir", "rotDir", 3, 1)).addComponent(CameraFovyComponent.create(ComponentKey.CAMERA_FOVY));
+    this.world.actors().add(ActorId.ROOT, camera);
+    this.ui = StretchUi.create(PlayUis.createUiSizeFnc()).setStyler(PlayUis.createDefaultStyler());
+    this.gamePad = GamePad.create(drivers);
+    this.ui.addComponent(this.gamePad);
+    let xLabel = Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(80, 30)).setText("X-axis").setAlignment(TextAlignment.RIGHT_CENTER);
+    this.ui.addComponent(xLabel);
+    let xVal = Label.create().addTrait(UiComponentTrait.L).setPosFnc(UiPosFncs.leftTop(140, 30)).setText("0.0").setAlignment(TextAlignment.CENTER);
+    this.ui.addComponent(xVal);
+    let xMinusBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.leftTop(90, 15, 30, 30)).setText("-").addOnClickAction(this.inputChangeAction(this.inputs, "x", -0.1, xVal));
+    this.ui.addComponent(xMinusBtn);
+    let xPlusBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.leftTop(160, 15, 30, 30)).setText("+").addOnClickAction(this.inputChangeAction(this.inputs, "x", 0.1, xVal));
+    this.ui.addComponent(xPlusBtn);
+    let yLabel = Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(80, 70)).setText("Y-axis").setAlignment(TextAlignment.RIGHT_CENTER);
+    this.ui.addComponent(yLabel);
+    let yVal = Label.create().setPosFnc(UiPosFncs.leftTop(140, 70)).setText("0.0").setAlignment(TextAlignment.CENTER);
+    this.ui.addComponent(yVal);
+    let yMinusBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.leftTop(90, 55, 30, 30)).setText("-").addOnClickAction(this.inputChangeAction(this.inputs, "y", -0.1, yVal));
+    this.ui.addComponent(yMinusBtn);
+    let yPlusBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.leftTop(160, 55, 30, 30)).setText("+").addOnClickAction(this.inputChangeAction(this.inputs, "y", 0.1, yVal));
+    this.ui.addComponent(yPlusBtn);
+    let zLabel = Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(80, 110)).setText("Z-axis").setAlignment(TextAlignment.RIGHT_CENTER);
+    this.ui.addComponent(zLabel);
+    let zVal = Label.create().setPosFnc(UiPosFncs.leftTop(140, 110)).setText("0.0").setAlignment(TextAlignment.CENTER);
+    this.ui.addComponent(zVal);
+    let zMinusBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.leftTop(90, 95, 30, 30)).setText("-").addOnClickAction(this.inputChangeAction(this.inputs, "z", -0.1, zVal));
+    this.ui.addComponent(zMinusBtn);
+    let zPlusBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.leftTop(160, 95, 30, 30)).setText("+").addOnClickAction(this.inputChangeAction(this.inputs, "z", 0.1, zVal));
+    this.ui.addComponent(zPlusBtn);
+    this.ui.addComponent(PlayUis.createPauseButton((evt) => {
+  this.paused = true;
+}));
+    this.ui.subscribe(drivers);
+    let dlist = InputCacheDisplayListener.create(this.inputs);
+    screenManager.addLeaveAction(UiActions.removeDisplayListener(drivers, dlist));
+    drivers.getDriver("DisplayDriver").addDisplayistener(dlist);
+  }
+
+  pause(drivers) {
+    this.paused = true;
+  }
+
+  leave(drivers) {
+    this.ui.unsubscribe(drivers);
+    this.world.destroy(drivers);
+  }
+
+  inputChangeAction(inputs, key, d, label) {
+    return (evtSource) => {
+      let x = inputs.getFloat(key, 0);
+      x = x+d;
+      inputs.put(key, x);
+      label.setText(Formats.floatToFixedDecimals(x, 1));
+    };
+  }
+
+}
+classRegistry.RigidBodyDemo01 = RigidBodyDemo01;
+class RigidBodyDemo02 extends TyracornScreen {
+  time = 0;
+  world;
+  inputs = InputCache.create();
+  ui;
+  gamePad;
+  paused = false;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "RigidBodyDemo02";
+  }
+
+  move(drivers, screenManager, dt) {
+    this.time = this.time+dt;
+    let gDriver = drivers.getDriver("GraphicsDriver");
+    if (this.paused&&this.ui.getNumLayers()==1) {
+      this.ui.pushLayer();
+      this.ui.addComponent(Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setRegionFnc(UiRegionFncs.full()));
+      let menuPanel = Panel.create().setRegionFnc(UiRegionFncs.center(250, 250));
+      this.ui.addComponent(menuPanel);
+      menuPanel.addComponent(Label.create().addTrait(UiComponentTrait.H1).setAlignment(TextAlignment.CENTER_TOP).setPosFnc(UiPosFncs.centerTop(40)).setText("Pause"));
+      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(100, 150, 30)).setText("Resume").addOnClickAction((evtSource) => {
+  this.paused = false;
+  this.ui.popLayer();
+}));
+      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(150, 150, 30)).setText("Exit").addOnClickAction(UiEventActions.showScreen(screenManager, new MenuScreen())));
+    }
+    gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    if (!this.paused) {
+      this.inputs.put("moveDir", this.gamePad.getLeftDir());
+      this.inputs.put("rotDir", this.gamePad.getRightDir());
+      this.world.move(dt, this.inputs);
+    }
+    this.world.render(RenderRequest.NORMAL);
+    gDriver.clearBuffers(BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    this.ui.move(dt);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
+  }
+
+  load(drivers, screenManager, properties) {
+    let res = new ArrayList();
+    let assets = drivers.getDriver("AssetManager");
+    res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
+    res.add(assets.resolveAsync(Path.of("asset:packages/box-01.tap")));
+    return res;
+  }
+
+  init(drivers, screenManager, properties) {
+    let assets = drivers.getDriver("AssetManager");
+    Fonts.prepareScaledFonts(assets, Dut.set(10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30));
+    let boxDiffuse = TextureId.of("tex_box_01_d");
+    let boxSpecular = TextureId.of("tex_box_01_s");
+    assets.put(MaterialId.of("brass"), Material.BRASS);
+    assets.put(MaterialId.of("box"), Material.SILVER.plusTexture(TextureAttachment.diffuse(boxDiffuse)).plusTexture(TextureAttachment.specular(boxSpecular)));
+    assets.put(MeshId.of("modelBox"), BoxMeshFactory.modelBox());
+    let groundModel = Model.simple(MeshId.of("modelBox"), MaterialId.of("brass"));
+    let groundModelId = ModelId.of("ground");
+    assets.put(groundModelId, groundModel);
+    let boxModel = Model.simple(MeshId.of("modelBox"), MaterialId.of("box"));
+    let boxModelId = ModelId.of("box");
+    assets.put(boxModelId, boxModel);
+    this.world = RigidBodyWorld.create(drivers);
+    let worldActor = Actor.create("world").setName("world").addComponent(WorldComponent.create(ComponentKey.WORLD).setGravity(Vec3.create(0, -9.81, 0)).setDrag(0.5).setAngularDrag(0.5).setBoundary(Aabb3.create(-30, -30, -30, 30, 30, 30)));
+    this.world.actors().add(ActorId.ROOT, worldActor);
+    let ceiling = Actor.create("ceiling").setName("ceiling").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 4, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.scale(20, 1, 20))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true));
+    this.world.actors().add(ActorId.ROOT, ceiling);
+    let ceilingpt = Actor.create("ceiling-pt").setName("ceiling-pt").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, -0.5, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.scale(0.125, 0.125, 0.125)));
+    this.world.actors().add(ceiling.getId(), ceilingpt);
+    let box1 = Actor.create("box-1").setName("box-1").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).setPos(Vec3.create(0, 3, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(boxModelId)).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setMass(1));
+    this.world.actors().add(ActorId.ROOT, box1);
+    let box1pt = Actor.create("box-1-pt").setName("box-1-pt").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0.5, 0.5, 0.5))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.scale(0.125, 0.125, 0.125)));
+    this.world.actors().add(box1.getId(), box1pt);
+    let spring = Actor.create("spring").setName("spring").addComponent(SpringComponent.create(ComponentKey.SPRING_1).setStiffness(3).setActorA(ceiling.getId()).setLocalPosA(Vec3.create(0, -0.5, 0)).setActorB(box1.getId()).setLocalPosB(Vec3.create(0.5, 0.5, 0.5)));
+    this.world.actors().add(ActorId.ROOT, spring);
+    let springComponent = spring.getComponent("SpringComponent");
+    let light = Actor.create("light").setName("light").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(0, -6, 0), Vec3.create(0.7, 0, 0.4), Vec3.create(1, 0, 0))).addComponent(LightComponent.create(ComponentKey.LIGHT_1).setType(LightType.DIRECTIONAL).setShadow(true).setAmbient(Rgb.gray(0.5)).setDiffuse(Rgb.gray(0.5)).setSpecular(Rgb.WHITE));
+    this.world.actors().add(ActorId.ROOT, light);
+    let camera = Actor.create("camera").setName("camera").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(0, 0, 7), Vec3.create(0.0, 0.0, 0.0), Vec3.create(0, 1, 0))).addComponent(CameraComponent.create(ComponentKey.CAMERA).setPersp(FMath.toRadians(60), 1, 0.5, 100.0)).addComponent(FreeCameraBehavior.create(ComponentKey.of("FREE_CAMERA"), "moveDir", "rotDir", 3, 1)).addComponent(CameraFovyComponent.create(ComponentKey.CAMERA_FOVY));
+    this.world.actors().add(ActorId.ROOT, camera);
+    this.ui = StretchUi.create(UiSizeFncs.landscapePortrait(UiSizeFncs.constantHeight(500), UiSizeFncs.constantWidth(300)));
+    this.gamePad = GamePad.create(drivers);
+    this.ui.addComponent(this.gamePad);
+    let restLengthLabel = Label.create().setPosFnc(UiPosFncs.leftTop(55, 75)).setText("Length").setAlignment(TextAlignment.RIGHT_CENTER);
+    this.ui.addComponent(restLengthLabel);
+    let restLengthVal = Label.create().setPosFnc(UiPosFncs.leftTop(125, 75)).setText(Formats.floatToFixedDecimals(springComponent.getRestLength(), 1)).setAlignment(TextAlignment.CENTER);
+    this.ui.addComponent(restLengthVal);
+    let restLengthMinusBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.leftTop(65, 60, 30, 30)).setText("-").addOnClickAction(this.restLengthChangeAction(springComponent, -0.1, restLengthVal));
+    this.ui.addComponent(restLengthMinusBtn);
+    let restLengthPlusBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.leftTop(155, 60, 30, 30)).setText("+").addOnClickAction(this.restLengthChangeAction(springComponent, 0.1, restLengthVal));
+    this.ui.addComponent(restLengthPlusBtn);
+    let stiffnessLabel = Label.create().setPosFnc(UiPosFncs.leftTop(55, 115)).setText("K").setAlignment(TextAlignment.RIGHT_CENTER);
+    this.ui.addComponent(stiffnessLabel);
+    let stiffnessVal = Label.create().setPosFnc(UiPosFncs.leftTop(125, 115)).setText(Formats.floatToFixedDecimals(springComponent.getStiffness(), 1)).setAlignment(TextAlignment.CENTER);
+    this.ui.addComponent(stiffnessVal);
+    let stiffnessMinusBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.leftTop(65, 100, 30, 30)).setText("-").addOnClickAction(this.stiffnessChangeAction(springComponent, -0.1, stiffnessVal));
+    this.ui.addComponent(stiffnessMinusBtn);
+    let stiffnessPlusBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.leftTop(155, 100, 30, 30)).setText("+").addOnClickAction(this.stiffnessChangeAction(springComponent, 0.1, stiffnessVal));
+    this.ui.addComponent(stiffnessPlusBtn);
+    let dampLabel = Label.create().setPosFnc(UiPosFncs.leftTop(55, 155)).setText("Damp").setAlignment(TextAlignment.RIGHT_CENTER);
+    this.ui.addComponent(dampLabel);
+    let dampVal = Label.create().setPosFnc(UiPosFncs.leftTop(125, 155)).setText(Formats.floatToFixedDecimals(springComponent.getDamp(), 1)).setAlignment(TextAlignment.CENTER);
+    this.ui.addComponent(dampVal);
+    let dampMinusBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.leftTop(65, 140, 30, 30)).setText("-").addOnClickAction(this.dampChangeAction(springComponent, -0.1, dampVal));
+    this.ui.addComponent(dampMinusBtn);
+    let dampPlusBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.leftTop(155, 140, 30, 30)).setText("+").addOnClickAction(this.dampChangeAction(springComponent, 0.1, dampVal));
+    this.ui.addComponent(dampPlusBtn);
+    let resetBtn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.leftTop(20, 20, 120, 30)).setText("Reset").addOnClickAction((src) => {
+  let tc = box1.getComponent("TransformComponent");
+  let rb = box1.getComponent("RigidBodyComponent");
+  tc.setPos(Vec3.create(0, 3, 0));
+  tc.setRot(Quaternion.rotX(0));
+  rb.setVelocity(Vec3.ZERO);
+  rb.setAngularVelocity(Vec3.ZERO);
+});
+    this.ui.addComponent(resetBtn);
+    this.ui.addComponent(PlayUis.createPauseButton((evt) => {
+  this.paused = true;
+}));
+    this.ui.subscribe(drivers);
+    let dlist = InputCacheDisplayListener.create(this.inputs);
+    screenManager.addLeaveAction(UiActions.removeDisplayListener(drivers, dlist));
+    drivers.getDriver("DisplayDriver").addDisplayistener(dlist);
+  }
+
+  pause(drivers) {
+    this.paused = true;
+  }
+
+  restLengthChangeAction(spring, d, label) {
+    return (src) => {
+      let x = spring.getRestLength();
+      x = FMath.max(0, x+d);
+      spring.setRestLength(x);
+      let str = Formats.floatToFixedDecimals(x, 1);
+      label.setText(str);
+    };
+  }
+
+  stiffnessChangeAction(spring, d, label) {
+    return (src) => {
+      let x = spring.getStiffness();
+      x = FMath.max(0, x+d);
+      spring.setStiffness(x);
+      let str = Formats.floatToFixedDecimals(x, 1);
+      label.setText(str);
+    };
+  }
+
+  dampChangeAction(spring, d, label) {
+    return (src) => {
+      let x = spring.getDamp();
+      x = FMath.max(0, x+d);
+      spring.setDamp(x);
+      let str = Formats.floatToFixedDecimals(x, 1);
+      label.setText(str);
+    };
+  }
+
+  leave(drivers) {
+    this.ui.unsubscribe(drivers);
+    this.world.destroy(drivers);
+  }
+
+}
+classRegistry.RigidBodyDemo02 = RigidBodyDemo02;
+class RigidBodyDemo03 extends TyracornScreen {
+  time = 0;
+  world;
+  inputs = InputCache.create();
+  ui;
+  gamePad;
+  paused = false;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "RigidBodyDemo03";
+  }
+
+  move(drivers, screenManager, dt) {
+    this.time = this.time+dt;
+    let gDriver = drivers.getDriver("GraphicsDriver");
+    if (this.paused&&this.ui.getNumLayers()==1) {
+      this.ui.pushLayer();
+      this.ui.addComponent(Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setRegionFnc(UiRegionFncs.full()));
+      let menuPanel = Panel.create().setRegionFnc(UiRegionFncs.center(250, 250));
+      this.ui.addComponent(menuPanel);
+      menuPanel.addComponent(Label.create().addTrait(UiComponentTrait.H1).setAlignment(TextAlignment.CENTER_TOP).setPosFnc(UiPosFncs.centerTop(40)).setText("Pause"));
+      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(100, 150, 30)).setText("Resume").addOnClickAction((evtSource) => {
+  this.paused = false;
+  this.ui.popLayer();
+}));
+      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(150, 150, 30)).setText("Exit").addOnClickAction(UiEventActions.showScreen(screenManager, new MenuScreen())));
+    }
+    gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    if (!this.paused) {
+      this.inputs.put("moveDir", this.gamePad.getLeftDir());
+      this.inputs.put("rotDir", this.gamePad.getRightDir());
+      this.world.move(dt, this.inputs);
+    }
+    this.world.render(RenderRequest.NORMAL);
+    gDriver.clearBuffers(BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    this.ui.move(dt);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
+  }
+
+  load(drivers, screenManager, properties) {
+    let assets = drivers.getDriver("AssetManager");
+    return Dut.list(assets.resolveAsync(Path.of("asset:packages/ui")), assets.resolveAsync(Path.of("asset:packages/primitives.tap")), assets.resolveAsync(Path.of("asset:packages/skybox.tap")));
+  }
+
+  init(drivers, screenManager, properties) {
+    let assets = drivers.getDriver("AssetManager");
+    Fonts.prepareScaledFonts(assets, Dut.set(10, 12, 14, 16, 18, 20, 22, 24, 26, 30));
+    assets.put(MaterialId.of("brass"), Material.BRASS);
+    assets.put(MaterialId.of("copper"), Material.COPPER);
+    assets.put(MeshId.of("modelBox"), BoxMeshFactory.modelBox());
+    let groundModel = Model.simple(MeshId.of("modelBox"), MaterialId.of("brass"));
+    let groundModelId = ModelId.of("ground");
+    assets.put(groundModelId, groundModel);
+    let sphereModelId = ModelId.of("sphere");
+    let boxModelId = ModelId.of("box");
+    let cylinderRoundModelId = ModelId.of("cylinder-round");
+    let halfSphereModelId = ModelId.of("half-sphere");
+    let boxModel = Model.simple(MeshId.of("modelBox"), MaterialId.of("copper"));
+    assets.put(boxModelId, boxModel);
+    const wallColMatId = PhysicalMaterialId.of("wall");
+    assets.put(wallColMatId, PhysicalMaterial.simple(0.6, 1.8, 1.8));
+    const objectColMatId = PhysicalMaterialId.of("object");
+    assets.put(objectColMatId, PhysicalMaterial.create(0.6, PhysicalMaterialCombineType.AVG, 18, 18, PhysicalMaterialCombineType.MAX));
+    this.world = RigidBodyWorld.create(drivers);
+    let worldActor = Actor.create("world").setName("world").addComponent(WorldComponent.create(ComponentKey.WORLD).setGravity(Vec3.create(0, -9.81, 0)).setDrag(0.5).setAngularDrag(0.5).setBoundary(Aabb3.create(-30, -30, -30, 30, 30, 30)));
+    this.world.actors().add(ActorId.ROOT, worldActor);
+    let skybox = Actor.create("skybox").setName("skybox").addComponent(TransformComponent.create(ComponentKey.TRANSFORM)).addComponent(SkyboxComponent.create(ComponentKey.SKYBOX).setModelId(ModelId.of("skybox-1")).setTransform(Mat44.scale(300, 300, 300))).addComponent(AutoRotateComponent.create(ComponentKey.AUTO_ROTATE).setAngularVelocity(Vec3.create(0, 0.1, 0)));
+    this.world.actors().add(ActorId.ROOT, skybox);
+    let ground = Actor.create("ground").setName("ground").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 0, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.trans(0, -0.5, 0).mul(Mat44.scale(20, 1, 20)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(22, 2, 22)).setPos(Vec3.create(0, -1, 0)).setMaterialId(wallColMatId));
+    this.world.actors().add(ActorId.ROOT, ground);
+    let back = Actor.create("back").setName("back").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 0, -10))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.transofm(Vec3.create(0, 0, 0), Quaternion.rotX(FMath.PI/2)).mul(Mat44.scale(22, 1, 7)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(22, 7, 1)).setMaterialId(wallColMatId));
+    this.world.actors().add(ActorId.ROOT, back);
+    let front = Actor.create("front").setName("front").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 0, 10))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.transofm(Vec3.create(0, 0, 0), Quaternion.rotX(FMath.PI/2)).mul(Mat44.scale(22, 1, 7)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(22, 7, 1)).setMaterialId(wallColMatId));
+    this.world.actors().add(ActorId.ROOT, front);
+    let left = Actor.create("left").setName("left").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(-10, 0, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.transofm(Vec3.create(0, 0, 0), Quaternion.rotX(FMath.PI/2)).mul(Mat44.scale(1, 22, 7)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(1, 7, 22)).setMaterialId(wallColMatId));
+    this.world.actors().add(ActorId.ROOT, left);
+    let right = Actor.create("right").setName("right").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(10, 0, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.transofm(Vec3.create(0, 0, 0), Quaternion.rotX(FMath.PI/2)).mul(Mat44.scale(1, 22, 7)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(1, 7, 22)).setMaterialId(wallColMatId));
+    this.world.actors().add(ActorId.ROOT, right);
+    let light = Actor.create("light").setName("light").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(5, 12.5, 12.5), Vec3.create(0, 0, 0), Vec3.create(1, 0, 0))).addComponent(LightComponent.create(ComponentKey.LIGHT_1).setType(LightType.DIRECTIONAL).setShadow(true).setAmbient(Rgb.gray(0.5)).setDiffuse(Rgb.gray(0.5)).setSpecular(Rgb.WHITE));
+    this.world.actors().add(ActorId.ROOT, light);
+    let camera = Actor.create("camera").setName("camera").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(0, 9, 15), Vec3.create(0.0, 0.0, 0.0), Vec3.create(0, 1, 0))).addComponent(CameraComponent.create(ComponentKey.CAMERA).setPersp(FMath.toRadians(60), 1, 0.5, 100.0)).addComponent(FreeCameraBehavior.create(ComponentKey.of("FREE_CAMERA"), "moveDir", "rotDir", 5, 1)).addComponent(CameraFovyComponent.create(ComponentKey.CAMERA_FOVY));
+    this.world.actors().add(ActorId.ROOT, camera);
+    this.ui = StretchUi.create(PlayUis.createUiSizeFnc()).setStyler(PlayUis.createDefaultStyler());
+    this.gamePad = GamePad.create(drivers);
+    this.ui.addComponent(this.gamePad);
+    let addSphereAct = (evtSource) => {
+      let r = Randoms.nextFloat(0.5, 1.5);
+      let m = Randoms.nextFloat(1, 2);
+      let sphere = Actor.create(Randoms.nextAlphabetic(32)).addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 8, 0))).addComponent(RemoveOnOutspaceComponent.create(ComponentKey.REMOVE_ON_OUTSPACE)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(sphereModelId).setTransform(Mat44.scale(r))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(false).setMass(m).setVelocity(this.getRandomVelocity())).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.OBJECT).setShape(ColliderShape.SPHERE).setRadius(r).setMaterialId(objectColMatId));
+      this.world.actors().add(ActorId.ROOT, sphere);
+    };
+    let sphereBtn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.leftTop(10, 10, 120, 30)).setText("Sphere").addOnClickAction(addSphereAct);
+    this.ui.addComponent(sphereBtn);
+    let addBoxAct = (evtSource) => {
+      let box = Actor.create(Randoms.nextAlphabetic(32)).addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 8, 0))).addComponent(RemoveOnOutspaceComponent.create(ComponentKey.REMOVE_ON_OUTSPACE)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(boxModelId).setTransform(Mat44.scale(2, 2, 2))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(false).setMass(1).setVelocity(this.getRandomVelocity())).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.OBJECT).setShape(ColliderShape.BOX).setSize(Vec3.create(2, 2, 2)).setMaterialId(objectColMatId));
+      this.world.actors().add(ActorId.ROOT, box);
+    };
+    let boxBtn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.leftTop(10, 50, 120, 30)).setText("Box").addOnClickAction(addBoxAct);
+    this.ui.addComponent(boxBtn);
+    let addBoxStraightAct = (evtSource) => {
+      let box = Actor.create(Randoms.nextAlphabetic(32)).addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 12, 0))).addComponent(RemoveOnOutspaceComponent.create(ComponentKey.REMOVE_ON_OUTSPACE)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(boxModelId).setTransform(Mat44.scale(2, 2, 2))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(false).setMass(1)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.OBJECT).setShape(ColliderShape.BOX).setSize(Vec3.create(2, 2, 2)).setMaterialId(objectColMatId));
+      this.world.actors().add(ActorId.ROOT, box);
+    };
+    let boxStraightBtn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.leftTop(10, 90, 120, 30)).setText("Box Straight").addOnClickAction(addBoxStraightAct);
+    this.ui.addComponent(boxStraightBtn);
+    let addCapsuleAct = (evtSource) => {
+      let capsule = Actor.create(Randoms.nextAlphabetic(32)).addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 8, 0))).addComponent(RemoveOnOutspaceComponent.create(ComponentKey.REMOVE_ON_OUTSPACE)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(cylinderRoundModelId).setTransform(Mat44.rotX(FMath.PI/2).mul(Mat44.scale(1, 1, 1)))).addComponent(ModelComponent.create(ComponentKey.MODEL_2).setModelId(halfSphereModelId).setTransform(Mat44.trans(0, 1, 0).mul(Mat44.rotX(FMath.PI/2)))).addComponent(ModelComponent.create(ComponentKey.MODEL_3).setModelId(halfSphereModelId).setTransform(Mat44.trans(0, -1, 0).mul(Mat44.rotX(-FMath.PI/2)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(false).setMass(1).setVelocity(this.getRandomVelocity())).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.OBJECT).setShape(ColliderShape.CAPSULE).setRadius(1).setHeight(4).setMaterialId(objectColMatId));
+      this.world.actors().add(ActorId.ROOT, capsule);
+    };
+    let capsuleBtn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.leftTop(10, 130, 120, 30)).setText("Capsule").addOnClickAction(addCapsuleAct);
+    this.ui.addComponent(capsuleBtn);
+    this.ui.addComponent(PlayUis.createPauseButton((evt) => {
+  this.paused = true;
+}));
+    this.ui.subscribe(drivers);
+    let dlist = InputCacheDisplayListener.create(this.inputs);
+    screenManager.addLeaveAction(UiActions.removeDisplayListener(drivers, dlist));
+    drivers.getDriver("DisplayDriver").addDisplayistener(dlist);
+  }
+
+  pause(drivers) {
+    this.paused = true;
+  }
+
+  leave(drivers) {
+    this.ui.unsubscribe(drivers);
+    this.world.destroy(drivers);
+  }
+
+  getRandomVelocity() {
+    let vx = Randoms.nextFloat(0, 2)-1;
+    let vy = Randoms.nextFloat(0, 2)-1;
+    let vz = Randoms.nextFloat(0, 2)-1;
+    return Vec3.create(vx, vy, vz);
+  }
+
+}
+classRegistry.RigidBodyDemo03 = RigidBodyDemo03;
+class RigidBodyDemo04 extends TyracornScreen {
+  time = 0;
+  world;
+  inputs = InputCache.create();
+  ui;
+  controller;
+  paused = false;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "RigidBodyDemo04";
+  }
+
+  move(drivers, screenManager, dt) {
+    this.time = this.time+dt;
+    let gDriver = drivers.getDriver("GraphicsDriver");
+    if (this.paused&&this.ui.getNumLayers()==1) {
+      this.ui.pushLayer();
+      this.ui.addComponent(Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setRegionFnc(UiRegionFncs.full()));
+      let menuPanel = Panel.create().setRegionFnc(UiRegionFncs.center(250, 250));
+      this.ui.addComponent(menuPanel);
+      menuPanel.addComponent(Label.create().addTrait(UiComponentTrait.H1).setAlignment(TextAlignment.CENTER_TOP).setPosFnc(UiPosFncs.centerTop(40)).setText("Pause"));
+      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(100, 150, 30)).setText("Resume").addOnClickAction((evtSource) => {
+  this.paused = false;
+  this.ui.popLayer();
+}));
+      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(150, 150, 30)).setText("Exit").addOnClickAction(UiEventActions.showScreen(screenManager, new MenuScreen())));
+    }
+    gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    if (!this.paused) {
+      this.inputs.put("dir", this.controller.getDir());
+      this.inputs.put("run", this.controller.isRun());
+      this.inputs.put("punch", this.controller.isPunch());
+      this.world.move(dt, this.inputs);
+    }
+    this.world.render(RenderRequest.NORMAL);
+    gDriver.clearBuffers(BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    this.ui.move(dt);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
+  }
+
+  load(drivers, screenManager, properties) {
+    let res = new ArrayList();
+    let assets = drivers.getDriver("AssetManager");
+    res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
+    res.add(assets.resolveAsync(Path.of("asset:packages/primitives.tap")));
+    res.add(assets.resolveAsync(Path.of("asset:packages/characters/tyracorn.tap")));
+    return res;
+  }
+
+  init(drivers, screenManager, properties) {
+    let assets = drivers.getDriver("AssetManager");
+    Fonts.prepareScaledFonts(assets, Dut.set(10, 12, 14, 16, 18, 20, 22, 24, 26, 30));
+    assets.put(MaterialId.of("brass"), Material.BRASS);
+    assets.put(MeshId.of("modelBox"), BoxMeshFactory.modelBox());
+    let groundModel = Model.simple(MeshId.of("modelBox"), MaterialId.of("brass"));
+    const groundModelId = ModelId.of("ground");
+    assets.put(groundModelId, groundModel);
+    const sphereModelId = ModelId.of("sphere");
+    const characterModelId = ModelId.of("tyracorn");
+    const wallColMatId = PhysicalMaterialId.of("wall");
+    assets.put(wallColMatId, PhysicalMaterial.simple(0.6, 1.8, 1.8));
+    const objectColMatId = PhysicalMaterialId.of("object");
+    assets.put(objectColMatId, PhysicalMaterial.create(0.6, PhysicalMaterialCombineType.AVG, 18, 18, PhysicalMaterialCombineType.MAX));
+    const charColMatId = PhysicalMaterialId.of("character");
+    assets.put(charColMatId, PhysicalMaterial.create(0, PhysicalMaterialCombineType.MIN, 1, 1, PhysicalMaterialCombineType.MIN));
+    this.world = RigidBodyWorld.create(drivers);
+    let worldActor = Actor.create("world").setName("world").addComponent(WorldComponent.create(ComponentKey.WORLD).setGravity(Vec3.create(0, -9.81, 0)).setDrag(0.5).setAngularDrag(0.5).setBoundary(Aabb3.create(-30, -30, -30, 30, 30, 30)));
+    this.world.actors().add(ActorId.ROOT, worldActor);
+    let ground = Actor.create("ground").setName("ground").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 0, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.trans(0, -0.5, 0).mul(Mat44.scale(20, 1, 20)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(22, 2, 22)).setPos(Vec3.create(0, -1, 0)).setMaterialId(wallColMatId));
+    this.world.actors().add(ActorId.ROOT, ground);
+    let back = Actor.create("back").setName("back").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 0, -10))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.transofm(Vec3.create(0, 0, 0), Quaternion.rotX(FMath.PI/2)).mul(Mat44.scale(22, 1, 7)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(22, 7, 1)).setMaterialId(wallColMatId));
+    this.world.actors().add(ActorId.ROOT, back);
+    let front = Actor.create("front").setName("front").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 0, 10))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.transofm(Vec3.create(0, 0, 0), Quaternion.rotX(FMath.PI/2)).mul(Mat44.scale(22, 1, 7)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(22, 7, 1)).setMaterialId(wallColMatId));
+    this.world.actors().add(ActorId.ROOT, front);
+    let left = Actor.create("left").setName("left").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(-10, 0, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.transofm(Vec3.create(0, 0, 0), Quaternion.rotX(FMath.PI/2)).mul(Mat44.scale(1, 22, 7)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(1, 7, 22)).setMaterialId(wallColMatId));
+    this.world.actors().add(ActorId.ROOT, left);
+    let right = Actor.create("right").setName("right").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(10, 0, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.transofm(Vec3.create(0, 0, 0), Quaternion.rotX(FMath.PI/2)).mul(Mat44.scale(1, 22, 7)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(1, 7, 22)).setMaterialId(wallColMatId));
+    this.world.actors().add(ActorId.ROOT, right);
+    let light = Actor.create("light").setName("light").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(6, 15, 15), Vec3.create(0, 0, 0), Vec3.create(1, 0, 0))).addComponent(LightComponent.create(ComponentKey.LIGHT_1).setType(LightType.DIRECTIONAL).setShadow(true).setAmbient(Rgb.gray(0.5)).setDiffuse(Rgb.gray(0.5)).setSpecular(Rgb.WHITE));
+    this.world.actors().add(ActorId.ROOT, light);
+    let camera = Actor.create("camera").setName("camera").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(0, 9, 15), Vec3.create(0.0, 0.0, 0.0), Vec3.create(0, 1, 0))).addComponent(CameraComponent.create(ComponentKey.CAMERA).setPersp(FMath.toRadians(60), 1, 0.5, 100.0)).addComponent(CameraFovyComponent.create(ComponentKey.CAMERA_FOVY)).addComponent(CameraControllerComponent.create(ComponentKey.random()).setTargetId(ActorId.of("character")).setPosOffset(Vec3.create(0, 10, 8)));
+    this.world.actors().add(ActorId.ROOT, camera);
+    let character = Actor.create("character").setName("character").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 5, 0))).addComponent(RemoveOnOutspaceComponent.create(ComponentKey.REMOVE_ON_OUTSPACE)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(characterModelId).setTransform(Mat44.rotY(FMath.PI))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setMass(20).setRotationLock(true).setKinematic(false)).addComponent(ColliderComponent.create(ComponentKey.BODY_COLLIDER).setLayer(CollisionLayer.OBJECT).setPos(Vec3.create(0, 1.5, 0)).setShape(ColliderShape.CAPSULE).setRadius(0.7).setHeight(3).setMaterialId(charColMatId)).addComponent(ColliderComponent.create(ComponentKey.PUNCH_1_COLLIDER).setTrigger(true).setActive(false).setLayer(CollisionLayer.OBJECT).setPos(Vec3.create(0.3, 1.7, -1.6)).setShape(ColliderShape.SPHERE).setRadius(0.1)).addComponent(PlayerCharacterBehavior.create(ComponentKey.random()));
+    this.world.actors().add(ActorId.ROOT, character);
+    let npc = Actor.create("npc").setName("npc").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(3, 5, 0)).setRot(Quaternion.rotY(FMath.PI))).addComponent(RemoveOnOutspaceComponent.create(ComponentKey.REMOVE_ON_OUTSPACE)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(characterModelId).setTransform(Mat44.rotY(FMath.PI))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setMass(20).setRotationLock(true).setKinematic(false)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.OBJECT).setPos(Vec3.create(0, 1.5, 0)).setShape(ColliderShape.CAPSULE).setRadius(0.7).setHeight(3).setMaterialId(charColMatId)).addComponent(NpcCharacterBehavior.create(ComponentKey.random()));
+    this.world.actors().add(ActorId.ROOT, npc);
+    this.ui = StretchUi.create(PlayUis.createUiSizeFnc()).setStyler(PlayUis.createDefaultStyler());
+    let addSphereAct = (src) => {
+      let r = Randoms.nextFloat(1, 1.5);
+      let m = Randoms.nextFloat(1, 2);
+      let sphere = Actor.create(Randoms.nextAlphabetic(8)).addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 8, 0))).addComponent(RemoveOnOutspaceComponent.create(ComponentKey.REMOVE_ON_OUTSPACE)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(sphereModelId).setTransform(Mat44.scale(r))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(false).setMass(m).setVelocity(this.getRandomVelocity())).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.OBJECT).setShape(ColliderShape.SPHERE).setRadius(r).setMaterialId(objectColMatId)).addComponent(BreakableSphereBehavior.create(ComponentKey.random()).setSphereModelId(sphereModelId));
+      this.world.actors().add(ActorId.ROOT, sphere);
+    };
+    let sphereBtn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.leftTop(10, 10, 120, 30)).setText("Sphere").addOnClickAction(addSphereAct);
+    this.ui.addComponent(sphereBtn);
+    this.controller = CharacterController.create(drivers);
+    this.ui.addComponent(this.controller);
+    this.ui.addComponent(PlayUis.createPauseButton((evt) => {
+  this.paused = true;
+}));
+    this.ui.subscribe(drivers);
+    let dlist = InputCacheDisplayListener.create(this.inputs);
+    screenManager.addLeaveAction(UiActions.removeDisplayListener(drivers, dlist));
+    drivers.getDriver("DisplayDriver").addDisplayistener(dlist);
+  }
+
+  pause(drivers) {
+    this.paused = true;
+  }
+
+  leave(drivers) {
+    this.ui.unsubscribe(drivers);
+    this.world.destroy(drivers);
+  }
+
+  getRandomVelocity() {
+    let vx = Randoms.nextFloat(0, 2)-1;
+    let vy = Randoms.nextFloat(0, 2)-1;
+    let vz = Randoms.nextFloat(0, 2)-1;
+    return Vec3.create(vx, vy, vz);
+  }
+
+}
+classRegistry.RigidBodyDemo04 = RigidBodyDemo04;
+class RigidBodyDemo06 extends TyracornScreen {
+  time = 0;
+  world;
+  inputs = InputCache.create();
+  ui;
+  controller;
+  paused = false;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "RigidBodyDemo06";
+  }
+
+  move(drivers, screenManager, dt) {
+    this.time = this.time+dt;
+    let gDriver = drivers.getDriver("GraphicsDriver");
+    if (this.paused&&this.ui.getNumLayers()==1) {
+      this.ui.pushLayer();
+      this.ui.addComponent(Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setRegionFnc(UiRegionFncs.full()));
+      let menuPanel = Panel.create().setRegionFnc(UiRegionFncs.center(250, 250));
+      this.ui.addComponent(menuPanel);
+      menuPanel.addComponent(Label.create().addTrait(UiComponentTrait.H1).setAlignment(TextAlignment.CENTER_TOP).setPosFnc(UiPosFncs.centerTop(40)).setText("Pause"));
+      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(100, 150, 30)).setText("Resume").addOnClickAction((evtSource) => {
+  this.paused = false;
+  this.ui.popLayer();
+}));
+      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(150, 150, 30)).setText("Exit").addOnClickAction(UiEventActions.showScreen(screenManager, new MenuScreen())));
     }
     gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
     if (!this.paused) {
@@ -38216,7 +41138,3957 @@ class RigidBodyApp06 extends TyracornScreen {
   }
 
 }
-classRegistry.RigidBodyApp06 = RigidBodyApp06;
+classRegistry.RigidBodyDemo06 = RigidBodyDemo06;
+class RigidBodyDemo08 extends TyracornScreen {
+  time = 0;
+  world;
+  inputs = InputCache.create();
+  ui;
+  controller;
+  wheelFL;
+  wheelFR;
+  wheelBL;
+  wheelBR;
+  paused = false;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "RigidBodyDemo08";
+  }
+
+  move(drivers, screenManager, dt) {
+    this.time = this.time+dt;
+    let gDriver = drivers.getDriver("GraphicsDriver");
+    if (this.paused&&this.ui.getNumLayers()==1) {
+      this.ui.pushLayer();
+      this.ui.addComponent(Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setRegionFnc(UiRegionFncs.full()));
+      let menuPanel = Panel.create().setRegionFnc(UiRegionFncs.center(250, 250));
+      this.ui.addComponent(menuPanel);
+      menuPanel.addComponent(Label.create().addTrait(UiComponentTrait.H1).setAlignment(TextAlignment.CENTER_TOP).setPosFnc(UiPosFncs.centerTop(40)).setText("Pause"));
+      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(100, 150, 30)).setText("Resume").addOnClickAction((evtSource) => {
+  this.paused = false;
+  this.ui.popLayer();
+}));
+      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(150, 150, 30)).setText("Exit").addOnClickAction(UiEventActions.showScreen(screenManager, new MenuScreen())));
+    }
+    gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    if (!this.paused) {
+      let steer = this.controller.getSteering();
+      let accel = this.controller.getAcceleration();
+      let brake = this.controller.getBrake();
+      this.wheelFL.setSteer(steer);
+      this.wheelFR.setSteer(steer);
+      this.wheelFL.setEngine(accel);
+      this.wheelFR.setEngine(accel);
+      this.wheelFL.setBrake(brake);
+      this.wheelFR.setBrake(brake);
+      this.wheelBL.setBrake(brake);
+      this.wheelBR.setBrake(brake);
+      this.world.move(dt, this.inputs);
+    }
+    this.world.render(RenderRequest.NORMAL);
+    gDriver.clearBuffers(BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    this.ui.move(dt);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
+  }
+
+  load(drivers, screenManager, properties) {
+    let assets = drivers.getDriver("AssetManager");
+    return Dut.list(assets.resolveAsync(Path.of("asset:packages/ui")), assets.resolveAsync(Path.of("asset:packages/primitives.tap")), assets.resolveAsync(Path.of("asset:packages/skybox.tap")));
+  }
+
+  init(drivers, screenManager, properties) {
+    let assets = drivers.getDriver("AssetManager");
+    Fonts.prepareScaledFonts(assets, Dut.set(10, 12, 14, 16, 18, 20, 22, 24, 26, 30));
+    assets.put(MaterialId.of("brass"), Material.BRASS);
+    assets.put(MaterialId.of("copper"), Material.COPPER);
+    assets.put(MaterialId.of("chrome"), Material.CHROME);
+    const sphereModelId = ModelId.of("sphere");
+    const skyboxModelId = ModelId.of("skybox-1");
+    const cylinderModelId = ModelId.of("cylinder");
+    assets.put(MeshId.of("modelBox"), BoxMeshFactory.modelBox());
+    let groundModel = Model.simple(MeshId.of("modelBox"), MaterialId.of("brass"));
+    const groundModelId = ModelId.of("ground");
+    assets.put(groundModelId, groundModel);
+    let copperBox = Model.simple(MeshId.of("modelBox"), MaterialId.of("copper"));
+    const copperBoxModelId = ModelId.of("copperBox");
+    assets.put(copperBoxModelId, copperBox);
+    let chromeBox = Model.simple(MeshId.of("modelBox"), MaterialId.of("chrome"));
+    const chromeBoxModelId = ModelId.of("chromeBox");
+    assets.put(chromeBoxModelId, chromeBox);
+    let boxModel = Model.simple(MeshId.of("modelBox"), MaterialId.of("stone-1"));
+    const boxModelId = ModelId.of("box");
+    assets.put(boxModelId, boxModel);
+    const wallColMatId = PhysicalMaterialId.of("wall");
+    assets.put(wallColMatId, PhysicalMaterial.simple(0.6, 1.8, 1.8));
+    const objectColMatId = PhysicalMaterialId.of("object");
+    assets.put(objectColMatId, PhysicalMaterial.create(0.6, PhysicalMaterialCombineType.AVG, 18, 18, PhysicalMaterialCombineType.MAX));
+    const carColMat = PhysicalMaterialId.of("car");
+    assets.put(carColMat, PhysicalMaterial.create(0.2, PhysicalMaterialCombineType.AVG, 2, 2.5, PhysicalMaterialCombineType.MIN));
+    const wheelColMat = PhysicalMaterialId.of("wheel");
+    assets.put(wheelColMat, PhysicalMaterial.create(0.0, PhysicalMaterialCombineType.MIN, 18, 20, PhysicalMaterialCombineType.MAX));
+    this.world = RigidBodyWorld.create(drivers);
+    let worldActor = Actor.create("world").setName("world").addComponent(WorldComponent.create(ComponentKey.WORLD).setGravity(Vec3.create(0, -9.81, 0)).setDrag(0.5).setAngularDrag(0.5).setBoundary(Aabb3.create(-300, -30, -300, 300, 30, 300)));
+    this.world.actors().add(worldActor);
+    let skybox = Actor.create("skybox").setName("skybox").addComponent(TransformComponent.create(ComponentKey.TRANSFORM)).addComponent(SkyboxComponent.create(ComponentKey.SKYBOX).setModelId(skyboxModelId).setTransform(Mat44.scale(300, 300, 300))).addComponent(AutoRotateComponent.create(ComponentKey.AUTO_ROTATE).setAngularVelocity(Vec3.create(0, 0.1, 0)));
+    this.world.actors().add(skybox);
+    let ground = Actor.create("ground").setName("ground").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(10, 0, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.trans(0, -0.5, 0).mul(Mat44.scale(40, 1, 60)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(42, 2, 62)).setPos(Vec3.create(0, -1, 0)).setMaterialId(wallColMatId));
+    this.world.actors().add(ground);
+    let back = Actor.create("back").setName("back").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(10, 0, -30))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.transofm(Vec3.create(0, 0, 0), Quaternion.rotX(FMath.PI/2)).mul(Mat44.scale(42, 1, 7)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(42, 7, 1)).setMaterialId(wallColMatId));
+    this.world.actors().add(back);
+    let front = Actor.create("front").setName("front").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(10, 0, 30))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.transofm(Vec3.create(0, 0, 0), Quaternion.rotX(FMath.PI/2)).mul(Mat44.scale(42, 1, 3)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(42, 3, 1)).setMaterialId(wallColMatId));
+    this.world.actors().add(front);
+    let left = Actor.create("left").setName("left").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(-10, 0, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.transofm(Vec3.create(0, 0, 0), Quaternion.rotX(FMath.PI/2)).mul(Mat44.scale(1, 62, 7)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(1, 7, 62)).setMaterialId(wallColMatId));
+    this.world.actors().add(left);
+    let right = Actor.create("right").setName("right").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(30, 0, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.transofm(Vec3.create(0, 0, 0), Quaternion.rotX(FMath.PI/2)).mul(Mat44.scale(1, 62, 7)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(1, 7, 62)).setMaterialId(wallColMatId));
+    this.world.actors().add(right);
+    let slope1 = Actor.create("slope-1").setName("slope-1").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(8, 0.5, 0).rotate(FMath.PI/10, Vec3.create(0, 0, 1))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(copperBoxModelId).setTransform(Mat44.scale(7, 1, 15))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(7, 1, 15).setMaterialId(wallColMatId));
+    this.world.actors().add(slope1);
+    let slope2 = Actor.create("slope-2").setName("slope-2").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(20, 0.5, 0).rotate(-FMath.PI/10, Vec3.create(0, 0, 1))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(copperBoxModelId).setTransform(Mat44.scale(7, 1, 15))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(7, 1, 15).setMaterialId(wallColMatId));
+    this.world.actors().add(slope2);
+    let bridge = Actor.create("bridge").setName("bridge").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(14, 1.54, 0)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(copperBoxModelId).setTransform(Mat44.scale(5.6, 1, 15))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(5.6, 1, 15).setMaterialId(wallColMatId));
+    this.world.actors().add(bridge);
+    let stair = Actor.create("stair").setName("stair").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(-2, -0.1, -18)).rotate(-FMath.PI/3, Vec3.create(0, 1, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(copperBoxModelId).setTransform(Mat44.scale(6, 1, 6))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(6, 1, 6)).setMaterialId(wallColMatId));
+    this.world.actors().add(stair);
+    let light = Actor.create("light").setName("light").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(10, 25, 20), Vec3.create(0, 0, 0), Vec3.create(1, 0, 0))).addComponent(LightComponent.create(ComponentKey.LIGHT_1).setType(LightType.DIRECTIONAL).setShadow(true).setAmbient(Rgb.gray(0.5)).setDiffuse(Rgb.gray(0.5)).setSpecular(Rgb.WHITE));
+    this.world.actors().add(light);
+    let camera = Actor.create("camera").setName("camera").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(0, 9, 15), Vec3.create(0.0, 0.0, 0.0), Vec3.create(0, 1, 0))).addComponent(CameraComponent.create(ComponentKey.CAMERA).setPersp(FMath.toRadians(60), 1, 0.5, 100.0)).addComponent(CameraFovyComponent.create(ComponentKey.CAMERA_FOVY)).addComponent(CameraControllerComponent.create(ComponentKey.random()).setMode(CameraControlMode.THIRD_PERSON).setTargetId(ActorId.of("car")).setPosOffset(Vec3.create(0, 5, 11)).setPosK(0.05).setLookAtK(0.15));
+    this.world.actors().add(camera);
+    let suspensionStiffness = 200;
+    let suspensionDamp = 10;
+    let maxTurn = FMath.PI_THIRD/2;
+    let turnSpeed = FMath.PI_THIRD/2;
+    let car = Actor.create("car").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).setPos(0, 5, 0)).addComponent(RemoveOnOutspaceComponent.create(ComponentKey.REMOVE_ON_OUTSPACE)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(chromeBoxModelId).setTransform(Mat44.trans(0, -0.3, 0).mul(Mat44.scale(2, 1.0, 5)))).addComponent(ModelComponent.create(ComponentKey.MODEL_2).setModelId(chromeBoxModelId).setTransform(Mat44.trans(0, 0, -0.5).mul(Mat44.scale(1.8, 1.6, 2)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setMass(10)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.OBJECT).setShape(ColliderShape.BOX).setPos(0, -0.3, 0).setSize(2, 1, 5).setMaterialId(carColMat)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_2).setLayer(CollisionLayer.OBJECT).setShape(ColliderShape.BOX).setPos(0, 0, -0.5).setSize(1.8, 1.6, 2).setMaterialId(carColMat));
+    this.world.actors().add(car);
+    let wheelFRAct = Actor.create("wheel-front-right").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).setPos(1, 3.5, -1.6)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(cylinderModelId).setTransform(Mat44.rotZ(FMath.PI_HALF).mul(Mat44.scale(0.8, 0.3, 0.8)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setMass(1)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.OBJECT).setShape(ColliderShape.SPHERE).setRadius(0.8).setMaterialId(wheelColMat)).addComponent(CarWheelJointComponent.create(ComponentKey.random()).setJoint("car", "wheel-front-right", Vec3.create(1, 3.5, -1.6), Vec3.BACKWARD, Vec3.UP));
+    this.world.actors().add(car.getId(), wheelFRAct);
+    this.wheelFR = wheelFRAct.getComponent("CarWheelJointComponent");
+    let wheelFLAct = Actor.create("wheel-front-left").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).setPos(-1, 3.5, -1.6)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(cylinderModelId).setTransform(Mat44.rotZ(FMath.PI_HALF).mul(Mat44.scale(0.8, 0.3, 0.8)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setMass(1)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.OBJECT).setShape(ColliderShape.SPHERE).setRadius(0.8).setMaterialId(wheelColMat)).addComponent(CarWheelJointComponent.create(ComponentKey.random()).setJoint("car", "wheel-front-left", Vec3.create(-1, 3.5, -1.6), Vec3.BACKWARD, Vec3.UP));
+    this.world.actors().add(car.getId(), wheelFLAct);
+    this.wheelFL = wheelFLAct.getComponent("CarWheelJointComponent");
+    let wheelBRAct = Actor.create("wheel-back-right").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).setPos(1, 3.5, 1.8)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(cylinderModelId).setTransform(Mat44.rotZ(FMath.PI_HALF).mul(Mat44.scale(0.8, 0.3, 0.8)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setMass(1)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.OBJECT).setShape(ColliderShape.SPHERE).setRadius(0.8).setMaterialId(wheelColMat)).addComponent(CarWheelJointComponent.create(ComponentKey.random()).setJoint("car", "wheel-back-right", Vec3.create(1, 3.5, 1.8), Vec3.BACKWARD, Vec3.UP));
+    this.world.actors().add(car.getId(), wheelBRAct);
+    this.wheelBR = wheelBRAct.getComponent("CarWheelJointComponent");
+    let wheelBLAct = Actor.create("wheel-back-left").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).setPos(Vec3.create(-1, 3.5, 1.8))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(cylinderModelId).setTransform(Mat44.rotZ(FMath.PI_HALF).mul(Mat44.scale(0.8, 0.3, 0.8)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setMass(1)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.OBJECT).setShape(ColliderShape.SPHERE).setRadius(0.8).setMaterialId(wheelColMat)).addComponent(CarWheelJointComponent.create(ComponentKey.random()).setJoint("car", "wheel-back-left", Vec3.create(-1, 3.5, 1.8), Vec3.BACKWARD, Vec3.UP));
+    this.world.actors().add(car.getId(), wheelBLAct);
+    this.wheelBL = wheelBLAct.getComponent("CarWheelJointComponent");
+    this.ui = StretchUi.create(PlayUis.createUiSizeFnc()).setStyler(PlayUis.createDefaultStyler());
+    this.controller = CarController.create(drivers);
+    this.ui.addComponent(this.controller);
+    let addSphereAct = (evtSource) => {
+      let r = Randoms.nextFloat(1, 1.5);
+      let m = Randoms.nextFloat(1, 2);
+      let sphere = Actor.create(Randoms.nextAlphabetic(32)).addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 8, 0))).addComponent(RemoveOnOutspaceComponent.create(ComponentKey.REMOVE_ON_OUTSPACE)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(sphereModelId).setTransform(Mat44.scale(r))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(false).setMass(m).setVelocity(this.getRandomVelocity())).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.OBJECT).setShape(ColliderShape.SPHERE).setRadius(r).setMaterialId(objectColMatId)).addComponent(BreakableSphereBehavior.create(ComponentKey.random()).setSphereModelId(sphereModelId));
+      this.world.actors().add(sphere);
+    };
+    this.ui.addComponent(Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.leftTop(10, 10, 120, 30)).setText("Sphere").addOnClickAction(addSphereAct));
+    this.ui.addComponent(ToggleButton.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.leftTop(10, 50, 120, 30)).setText("Camera").toggleOn().addOnToggleAction((b) => {
+  let btn = b;
+  let cc = this.world.actors().get(ActorId.of("camera")).getComponent("CameraControllerComponent");
+  cc.setMode(btn.isToggledOn()?CameraControlMode.THIRD_PERSON:CameraControlMode.ISOMETRIC);
+}));
+    this.ui.addComponent(PlayUis.createPauseButton((evt) => {
+  this.paused = true;
+}));
+    this.ui.subscribe(drivers);
+    let dlist = InputCacheDisplayListener.create(this.inputs);
+    screenManager.addLeaveAction(UiActions.removeDisplayListener(drivers, dlist));
+    drivers.getDriver("DisplayDriver").addDisplayistener(dlist);
+  }
+
+  pause(drivers) {
+    this.paused = true;
+  }
+
+  leave(drivers) {
+    this.ui.unsubscribe(drivers);
+    this.world.destroy(drivers);
+  }
+
+  getRandomVelocity() {
+    let vx = Randoms.nextFloat(0, 2)-1;
+    let vy = Randoms.nextFloat(0, 2)-1;
+    let vz = Randoms.nextFloat(0, 2)-1;
+    return Vec3.create(vx, vy, vz);
+  }
+
+}
+classRegistry.RigidBodyDemo08 = RigidBodyDemo08;
+class RotationBehavior extends Behavior {
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "RotationBehavior";
+  }
+
+  move(dt, inputs) {
+    let tx = this.actor().getComponent("TransformComponent");
+    let x = inputs.getFloat("x", 0);
+    let y = inputs.getFloat("y", 0);
+    let z = inputs.getFloat("z", 0);
+    tx.rotate(dt, Vec3.create(x, y, z));
+  }
+
+  static create(key) {
+    return new RotationBehavior(key);
+  }
+
+}
+classRegistry.RotationBehavior = RotationBehavior;
+class CarController extends UiComponent {
+  forwardButton;
+  reverseButton;
+  leftButton;
+  rightButton;
+  brakeButton;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "CarController";
+  }
+
+  guardInvariants() {
+  }
+
+  getAcceleration() {
+    let res = 0;
+    if (this.forwardButton.isDown()) {
+      res = res+1;
+    }
+    if (this.reverseButton.isDown()) {
+      res = res-1;
+    }
+    return res;
+  }
+
+  getSteering() {
+    let res = 0;
+    if (this.rightButton.isDown()) {
+      res = res+1;
+    }
+    if (this.leftButton.isDown()) {
+      res = res-1;
+    }
+    return res;
+  }
+
+  getBrake() {
+    return this.brakeButton.isDown()?1:0;
+  }
+
+  init(container) {
+    this.forwardButton.init(container);
+    this.reverseButton.init(container);
+    this.leftButton.init(container);
+    this.rightButton.init(container);
+    this.brakeButton.init(container);
+  }
+
+  move(dt) {
+    this.forwardButton.move(dt);
+    this.reverseButton.move(dt);
+    this.leftButton.move(dt);
+    this.rightButton.move(dt);
+    this.brakeButton.move(dt);
+  }
+
+  draw(painter) {
+    this.forwardButton.draw(painter);
+    this.reverseButton.draw(painter);
+    this.leftButton.draw(painter);
+    this.rightButton.draw(painter);
+    this.brakeButton.draw(painter);
+  }
+
+  onContainerResize(size) {
+    this.forwardButton.onContainerResize(size);
+    this.reverseButton.onContainerResize(size);
+    this.leftButton.onContainerResize(size);
+    this.rightButton.onContainerResize(size);
+    this.brakeButton.onContainerResize(size);
+  }
+
+  onTouchStart(id, pos, size) {
+    this.forwardButton.onTouchStart(id, pos, size);
+    this.reverseButton.onTouchStart(id, pos, size);
+    this.leftButton.onTouchStart(id, pos, size);
+    this.rightButton.onTouchStart(id, pos, size);
+    this.brakeButton.onTouchStart(id, pos, size);
+    return false;
+  }
+
+  onTouchMove(id, pos, size) {
+    this.forwardButton.onTouchMove(id, pos, size);
+    this.reverseButton.onTouchMove(id, pos, size);
+    this.leftButton.onTouchMove(id, pos, size);
+    this.rightButton.onTouchMove(id, pos, size);
+    this.brakeButton.onTouchMove(id, pos, size);
+    return false;
+  }
+
+  onTouchEnd(id, pos, size, cancel) {
+    this.forwardButton.onTouchEnd(id, pos, size, cancel);
+    this.reverseButton.onTouchEnd(id, pos, size, cancel);
+    this.leftButton.onTouchEnd(id, pos, size, cancel);
+    this.rightButton.onTouchEnd(id, pos, size, cancel);
+    this.brakeButton.onTouchEnd(id, pos, size, cancel);
+    return false;
+  }
+
+  onKeyPressed(key) {
+    this.forwardButton.onKeyPressed(key);
+    this.reverseButton.onKeyPressed(key);
+    this.leftButton.onKeyPressed(key);
+    this.rightButton.onKeyPressed(key);
+    this.brakeButton.onKeyPressed(key);
+    return false;
+  }
+
+  onKeyReleased(key) {
+    this.forwardButton.onKeyReleased(key);
+    this.reverseButton.onKeyReleased(key);
+    this.leftButton.onKeyReleased(key);
+    this.rightButton.onKeyReleased(key);
+    this.brakeButton.onKeyReleased(key);
+    return false;
+  }
+
+  toString() {
+  }
+
+  static create(drivers) {
+    let res = new CarController();
+    res.forwardButton = Button.create().addTrait(PlayUis.ARROW_UP).setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h10 = s.height()*0.1;
+    let size = FMath.clamp(h10, 1, s.width()*0.25-h5);
+    return Rect2.create(h5, s.height()-h5-h2-2*size, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h10 = s.height()*0.1;
+    let size = FMath.clamp(h10, 1, s.width()*0.25-h5);
+    return Rect2.create(h2, s.height()-h5-h2-2*size, size, size);
+  }
+}).setKeyCodeMatcher(KeyCodeMatchers.arrowUpOrW());
+    res.reverseButton = Button.create().addTrait(PlayUis.ARROW_DOWN).setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h5 = s.height()*0.05;
+    let h10 = s.height()*0.1;
+    let size = FMath.clamp(h10, 1, s.width()*0.25-h5);
+    return Rect2.create(h5, s.height()-h5-size, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h10 = s.height()*0.1;
+    let size = FMath.clamp(h10, 1, s.width()*0.25-h5);
+    return Rect2.create(h2, s.height()-h5-size, size, size);
+  }
+}).setKeyCodeMatcher(KeyCodeMatchers.arrowDownOrS());
+    res.brakeButton = Button.create().addTrait(PlayUis.BRAKE).setRegionFnc(UiRegionFncs.leftBottom(400, 350, 300, 150)).setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h6 = s.height()*0.06;
+    let h10 = s.height()*0.1;
+    let buttonSize = FMath.clamp(h10, 1, s.width()*0.25-h5);
+    let h = FMath.clamp(h10, 1, s.width()*0.25-h5);
+    let w = FMath.clamp(2.5*h, 1, s.width()*0.5-1.5*h5);
+    return Rect2.create(h5+h2+buttonSize, s.height()-h6-1.5*h, w, h);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h6 = s.height()*0.06;
+    let h10 = s.height()*0.1;
+    let buttonSize = FMath.clamp(h10, 1, s.width()*0.25-h5);
+    let h = FMath.clamp(h10, 1, s.width()*0.25-h5);
+    let w = FMath.clamp(2.5*h, 1, s.width()*0.5-1.8*h5);
+    return Rect2.create(2*h2+buttonSize, s.height()-h6-1.5*h, w, h);
+  }
+}).setKeyCodeMatcher(KeyCodeMatchers.space());
+    res.leftButton = Button.create().addTrait(PlayUis.ARROW_LEFT).setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h6 = s.height()*0.06;
+    let h10 = s.height()*0.1;
+    let size = FMath.clamp(h10, 1, s.width()*0.25-h5);
+    return Rect2.create(s.width()-h5-h2-2*size, s.height()-h6-1.5*size, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h6 = s.height()*0.06;
+    let h10 = s.height()*0.1;
+    let size = FMath.clamp(h10, 1, s.width()*0.25-h5);
+    return Rect2.create(s.width()-2*h2-2*size, s.height()-h6-1.5*size, size, size);
+  }
+}).setKeyCodeMatcher(KeyCodeMatchers.arrowLeftOrA());
+    res.rightButton = Button.create().addTrait(PlayUis.ARROW_RIGHT).setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h5 = s.height()*0.05;
+    let h6 = s.height()*0.06;
+    let h10 = s.height()*0.1;
+    let size = FMath.clamp(h10, 1, s.width()*0.25-h5);
+    return Rect2.create(s.width()-h5-size, s.height()-h6-1.5*size, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h6 = s.height()*0.06;
+    let h10 = s.height()*0.1;
+    let size = FMath.clamp(h10, 1, s.width()*0.25-h5);
+    return Rect2.create(s.width()-h2-size, s.height()-h6-1.5*size, size, size);
+  }
+}).setKeyCodeMatcher(KeyCodeMatchers.arrowRightOrD());
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.CarController = CarController;
+class CharacterController extends UiComponent {
+  joystick;
+  runButton;
+  punchButton;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "CharacterController";
+  }
+
+  guardInvariants() {
+  }
+
+  getDir() {
+    return this.joystick.getDir();
+  }
+
+  isRun() {
+    return this.runButton.isToggledOn();
+  }
+
+  isPunch() {
+    return this.punchButton.isDown();
+  }
+
+  init(container) {
+    this.joystick.init(container);
+    this.runButton.init(container);
+    this.punchButton.init(container);
+  }
+
+  move(dt) {
+    this.joystick.move(dt);
+    this.runButton.move(dt);
+    this.punchButton.move(dt);
+  }
+
+  draw(painter) {
+    this.joystick.draw(painter);
+    this.runButton.draw(painter);
+    this.punchButton.draw(painter);
+  }
+
+  onContainerResize(size) {
+    this.joystick.onContainerResize(size);
+    this.runButton.onContainerResize(size);
+    this.punchButton.onContainerResize(size);
+  }
+
+  onTouchStart(id, pos, size) {
+    this.joystick.onTouchStart(id, pos, size);
+    this.runButton.onTouchStart(id, pos, size);
+    this.punchButton.onTouchStart(id, pos, size);
+    return false;
+  }
+
+  onTouchMove(id, pos, size) {
+    this.joystick.onTouchMove(id, pos, size);
+    this.runButton.onTouchMove(id, pos, size);
+    this.punchButton.onTouchMove(id, pos, size);
+    return false;
+  }
+
+  onKeyPressed(key) {
+    this.joystick.onKeyPressed(key);
+    this.runButton.onKeyPressed(key);
+    this.punchButton.onKeyPressed(key);
+    return false;
+  }
+
+  onKeyReleased(key) {
+    this.joystick.onKeyReleased(key);
+    this.runButton.onKeyReleased(key);
+    this.punchButton.onKeyReleased(key);
+    return false;
+  }
+
+  onTouchEnd(id, pos, size, cancel) {
+    this.joystick.onTouchEnd(id, pos, size, cancel);
+    this.runButton.onTouchEnd(id, pos, size, cancel);
+    this.punchButton.onTouchEnd(id, pos, size, cancel);
+    return false;
+  }
+
+  toString() {
+  }
+
+  static create(drivers) {
+    Guard.beTrue(drivers.isDriverAvailable("TouchDriver"), "touch driver is not available");
+    let res = new CharacterController();
+    res.joystick = Joystick.create().setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h5 = s.height()*0.05;
+    let h30 = s.height()*0.3;
+    let size = FMath.clamp(h30, 1, s.width()*0.5-1.5*h5);
+    return Rect2.create(h5, s.height()-h5-size, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h20 = s.height()*0.2;
+    let size = FMath.clamp(h20, 1, s.width()*0.5-1.5*h5);
+    return Rect2.create(h2, s.height()-h5-size, size, size);
+  }
+}).setKeyCodeMatchers(KeyCodeMatchers.arrowUpOrW(), KeyCodeMatchers.arrowDownOrS(), KeyCodeMatchers.arrowLeftOrA(), KeyCodeMatchers.arrowRightOrD());
+    res.runButton = ToggleButton.create().addTrait(PlayUis.WALK_RUN).setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h5 = s.height()*0.05;
+    let h7 = s.height()*0.07;
+    let h15 = s.height()*0.15;
+    let h20 = s.height()*0.2;
+    let punchSize = FMath.clamp(h20, 1, s.width()*0.25-h5);
+    let size = FMath.clamp(h15, 1, s.width()*0.25-h7);
+    return Rect2.create(s.width()-punchSize-2*h5-size, s.height()-h5-size, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h7 = s.height()*0.07;
+    let h15 = s.height()*0.15;
+    let h20 = s.height()*0.2;
+    let punchSize = FMath.clamp(h20, 1, s.width()*0.25-h5);
+    let size = FMath.clamp(h15, 1, s.width()*0.25-h7);
+    return Rect2.create(s.width()-punchSize-2*h2-size, s.height()-h5-size, size, size);
+  }
+}).setKeyCodeMatcher(KeyCodeMatchers.shift());
+    res.punchButton = Button.create().addTrait(PlayUis.PUNCH).setRegionFnc(UiRegionFncs.rightBottom(200, 220, 150, 150)).setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h5 = s.height()*0.05;
+    let h20 = s.height()*0.2;
+    let size = FMath.clamp(h20, 1, s.width()*0.25-h5);
+    return Rect2.create(s.width()-h5-size, s.height()-h5-size, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h20 = s.height()*0.2;
+    let size = FMath.clamp(h20, 1, s.width()*0.25-h5);
+    return Rect2.create(s.width()-h2-size, s.height()-h5-size, size, size);
+  }
+}).setKeyCodeMatcher(KeyCodeMatchers.control());
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.CharacterController = CharacterController;
+class GamePad extends UiComponent {
+  leftJoystick;
+  rightJoystick;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "GamePad";
+  }
+
+  guardInvariants() {
+  }
+
+  getLeftDir() {
+    return this.leftJoystick.getDir();
+  }
+
+  getRightDir() {
+    return this.rightJoystick.getDir();
+  }
+
+  init(container) {
+    this.leftJoystick.init(container);
+    this.rightJoystick.init(container);
+  }
+
+  move(dt) {
+    this.leftJoystick.move(dt);
+    this.rightJoystick.move(dt);
+  }
+
+  draw(painter) {
+    this.leftJoystick.draw(painter);
+    this.rightJoystick.draw(painter);
+  }
+
+  onContainerResize(size) {
+    this.leftJoystick.onContainerResize(size);
+    this.rightJoystick.onContainerResize(size);
+  }
+
+  onTouchStart(id, pos, size) {
+    this.leftJoystick.onTouchStart(id, pos, size);
+    this.rightJoystick.onTouchStart(id, pos, size);
+    return false;
+  }
+
+  onTouchMove(id, pos, size) {
+    this.leftJoystick.onTouchMove(id, pos, size);
+    this.rightJoystick.onTouchMove(id, pos, size);
+    return false;
+  }
+
+  onTouchEnd(id, pos, size, cancel) {
+    this.leftJoystick.onTouchEnd(id, pos, size, cancel);
+    this.rightJoystick.onTouchEnd(id, pos, size, cancel);
+    return false;
+  }
+
+  onKeyPressed(key) {
+    this.leftJoystick.onKeyPressed(key);
+    this.rightJoystick.onKeyPressed(key);
+    return false;
+  }
+
+  onKeyReleased(key) {
+    this.leftJoystick.onKeyReleased(key);
+    this.rightJoystick.onKeyReleased(key);
+    return false;
+  }
+
+  toString() {
+  }
+
+  static create(drivers) {
+    let res = new GamePad();
+    res.leftJoystick = Joystick.create().setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h5 = s.height()*0.05;
+    let h30 = s.height()*0.3;
+    let size = FMath.clamp(h30, 1, s.width()*0.5-1.5*h5);
+    return Rect2.create(h5, s.height()-h5-size, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h20 = s.height()*0.2;
+    let size = FMath.clamp(h20, 1, s.width()*0.5-1.5*h5);
+    return Rect2.create(h2, s.height()-h5-size, size, size);
+  }
+}).setKeyCodeMatchers(KeyCodeMatchers.upperCharacter("W"), KeyCodeMatchers.upperCharacter("S"), KeyCodeMatchers.upperCharacter("A"), KeyCodeMatchers.upperCharacter("D"));
+    res.rightJoystick = Joystick.create().setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h5 = s.height()*0.05;
+    let h30 = s.height()*0.3;
+    let size = FMath.clamp(h30, 1, s.width()*0.5-1.5*h5);
+    return Rect2.create(s.width()-h5-size, s.height()-h5-size, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h20 = s.height()*0.2;
+    let size = FMath.clamp(h20, 1, s.width()*0.5-1.5*h5);
+    return Rect2.create(s.width()-h2-size, s.height()-h5-size, size, size);
+  }
+}).setKeyCodeMatchers(KeyCodeMatchers.upperCharacter("I"), KeyCodeMatchers.upperCharacter("K"), KeyCodeMatchers.upperCharacter("J"), KeyCodeMatchers.upperCharacter("L"));
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.GamePad = GamePad;
+class Platformer2CharacterController extends UiComponent {
+  moveJoystick;
+  actionButton1;
+  actionButton2;
+  actionButton3;
+  actionButton4;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "Platformer2CharacterController";
+  }
+
+  guardInvariants() {
+  }
+
+  init(container) {
+    this.moveJoystick.init(container);
+    this.actionButton1.init(container);
+    this.actionButton2.init(container);
+    this.actionButton3.init(container);
+    this.actionButton4.init(container);
+  }
+
+  move(dt) {
+    this.moveJoystick.move(dt);
+    this.actionButton1.move(dt);
+    this.actionButton2.move(dt);
+    this.actionButton3.move(dt);
+    this.actionButton4.move(dt);
+  }
+
+  draw(painter) {
+    this.moveJoystick.draw(painter);
+    this.actionButton1.draw(painter);
+    this.actionButton2.draw(painter);
+    this.actionButton3.draw(painter);
+    this.actionButton4.draw(painter);
+  }
+
+  onContainerResize(size) {
+    this.moveJoystick.onContainerResize(size);
+    this.actionButton1.onContainerResize(size);
+    this.actionButton2.onContainerResize(size);
+    this.actionButton3.onContainerResize(size);
+    this.actionButton4.onContainerResize(size);
+  }
+
+  onTouchStart(id, pos, size) {
+    this.moveJoystick.onTouchStart(id, pos, size);
+    this.actionButton1.onTouchStart(id, pos, size);
+    this.actionButton2.onTouchStart(id, pos, size);
+    this.actionButton3.onTouchStart(id, pos, size);
+    this.actionButton4.onTouchStart(id, pos, size);
+    return false;
+  }
+
+  onTouchMove(id, pos, size) {
+    this.moveJoystick.onTouchMove(id, pos, size);
+    this.actionButton1.onTouchMove(id, pos, size);
+    this.actionButton2.onTouchMove(id, pos, size);
+    this.actionButton3.onTouchMove(id, pos, size);
+    this.actionButton4.onTouchMove(id, pos, size);
+    return false;
+  }
+
+  onTouchEnd(id, pos, size, cancel) {
+    this.moveJoystick.onTouchEnd(id, pos, size, cancel);
+    this.actionButton1.onTouchEnd(id, pos, size, cancel);
+    this.actionButton2.onTouchEnd(id, pos, size, cancel);
+    this.actionButton3.onTouchEnd(id, pos, size, cancel);
+    this.actionButton4.onTouchEnd(id, pos, size, cancel);
+    return false;
+  }
+
+  onKeyPressed(key) {
+    this.moveJoystick.onKeyPressed(key);
+    this.actionButton1.onKeyPressed(key);
+    this.actionButton2.onKeyPressed(key);
+    this.actionButton3.onKeyPressed(key);
+    this.actionButton4.onKeyPressed(key);
+    return false;
+  }
+
+  onKeyReleased(key) {
+    this.moveJoystick.onKeyReleased(key);
+    this.actionButton1.onKeyReleased(key);
+    this.actionButton2.onKeyReleased(key);
+    this.actionButton3.onKeyReleased(key);
+    this.actionButton4.onKeyReleased(key);
+    return false;
+  }
+
+  pushToInputs(inputs) {
+    inputs.put("moveDir", this.moveJoystick.getDir());
+    inputs.put("action1", this.actionButton1.isDown());
+    inputs.put("action2", this.actionButton2.isDown());
+    inputs.put("action3", this.actionButton3.isDown());
+    inputs.put("action4", this.actionButton4.isDown());
+  }
+
+  toString() {
+  }
+
+  static create(drivers) {
+    let res = new Platformer2CharacterController();
+    res.moveJoystick = Joystick.create().addTrait(UiComponentTrait.SQUARE).setCircle(false).setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h5 = s.height()*0.05;
+    let h30 = s.height()*0.3;
+    let size = FMath.clamp(h30, 1, s.width()*0.5-1.5*h5);
+    return Rect2.create(h5, s.height()-h5-size, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h20 = s.height()*0.2;
+    let size = FMath.clamp(h20, 1, s.width()*0.5-1.5*h5);
+    return Rect2.create(h2, s.height()-h5-size, size, size);
+  }
+}).setKeyCodeMatchers(KeyCodeMatchers.arrowUpOrW(), KeyCodeMatchers.arrowDownOrS(), KeyCodeMatchers.arrowLeftOrA(), KeyCodeMatchers.arrowRightOrD());
+    res.actionButton1 = Button.create().addTrait(PlayUis.CIRCLE_SPECIAL).setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h6 = s.height()*0.06;
+    let h10 = s.height()*0.10;
+    let h12 = s.height()*0.12;
+    let h15 = s.height()*0.15;
+    let punchSize = FMath.clamp(h15, 1, s.width()*0.3-h5);
+    let kickSize = FMath.clamp(h12, 1, s.width()*0.3-h5);
+    let size = FMath.clamp(h10, 1, s.width()*0.3-h5);
+    return Rect2.create(s.width()-h5-size, s.height()-h6-2*h2-size-punchSize-kickSize, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h6 = s.height()*0.06;
+    let h10 = s.height()*0.10;
+    let h12 = s.height()*0.12;
+    let h15 = s.height()*0.15;
+    let punchSize = FMath.clamp(h15, 1, s.width()*0.3-h5);
+    let kickSize = FMath.clamp(h12, 1, s.width()*0.3-h5);
+    let size = FMath.clamp(h10, 1, s.width()*0.3-h5);
+    return Rect2.create(s.width()-h2-size, s.height()-h6-2*h2-size-punchSize-kickSize, size, size);
+  }
+}).setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("J"));
+    res.actionButton2 = Button.create().addTrait(PlayUis.CIRCLE_KICK).setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h6 = s.height()*0.06;
+    let h12 = s.height()*0.12;
+    let h15 = s.height()*0.15;
+    let punchSize = FMath.clamp(h15, 1, s.width()*0.3-h5);
+    let size = FMath.clamp(h12, 1, s.width()*0.3-h5);
+    return Rect2.create(s.width()-h5-size, s.height()-h6-h2-size-punchSize, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h6 = s.height()*0.06;
+    let h12 = s.height()*0.12;
+    let h15 = s.height()*0.15;
+    let punchSize = FMath.clamp(h15, 1, s.width()*0.3-h5);
+    let size = FMath.clamp(h12, 1, s.width()*0.3-h5);
+    return Rect2.create(s.width()-h2-size, s.height()-h6-h2-size-punchSize, size, size);
+  }
+}).setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("I"));
+    res.actionButton3 = Button.create().addTrait(PlayUis.CIRCLE_PUNCH).setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h5 = s.height()*0.05;
+    let h6 = s.height()*0.06;
+    let h15 = s.height()*0.15;
+    let size = FMath.clamp(h15, 1, s.width()*0.3-h5);
+    return Rect2.create(s.width()-h5-size, s.height()-h6-size, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h6 = s.height()*0.06;
+    let h15 = s.height()*0.15;
+    let size = FMath.clamp(h15, 1, s.width()*0.3-h5);
+    return Rect2.create(s.width()-h2-size, s.height()-h6-size, size, size);
+  }
+}).setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("H"));
+    res.actionButton4 = Button.create().addTrait(PlayUis.CIRCLE_BLOCK).setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h6 = s.height()*0.06;
+    let h12 = s.height()*0.12;
+    let h15 = s.height()*0.15;
+    let punchSize = FMath.clamp(h15, 1, s.width()*0.3-h5);
+    let size = FMath.clamp(h12, 1, s.width()*0.3-h5);
+    return Rect2.create(s.width()-h5-h2-size-punchSize, s.height()-h6-1.0*size, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h6 = s.height()*0.06;
+    let h12 = s.height()*0.12;
+    let h15 = s.height()*0.15;
+    let punchSize = FMath.clamp(h15, 1, s.width()*0.3-h5);
+    let size = FMath.clamp(h12, 1, s.width()*0.3-h5);
+    return Rect2.create(s.width()-h2-h2-size-punchSize, s.height()-h6-1.0*size, size, size);
+  }
+}).setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("U"));
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.Platformer2CharacterController = Platformer2CharacterController;
+class PlayUis {
+  static ARROW_UP = UiComponentTrait.of("ARROW_UP");
+  static ARROW_DOWN = UiComponentTrait.of("ARROW_DOWN");
+  static ARROW_LEFT = UiComponentTrait.of("ARROW_LEFT");
+  static ARROW_RIGHT = UiComponentTrait.of("ARROW_RIGHT");
+  static BRAKE = UiComponentTrait.of("BRAKE");
+  static PUNCH = UiComponentTrait.of("PUNCH");
+  static WALK_RUN = UiComponentTrait.of("WALK_RUN");
+  static CIRCLE_PUNCH = UiComponentTrait.of("CIRCLE_PUNCH");
+  static CIRCLE_KICK = UiComponentTrait.of("CIRCLE_KICK");
+  static CIRCLE_SPECIAL = UiComponentTrait.of("CIRCLE_SPECIAL");
+  static CIRCLE_BLOCK = UiComponentTrait.of("CIRCLE_BLOCK");
+  constructor() {
+  }
+
+  getClass() {
+    return "PlayUis";
+  }
+
+  static createUiSizeFnc() {
+    return UiSizeFncs.identity();
+  }
+
+  static createDefaultStyler() {
+    let btnKey = UiComponentStyleKey.plain(UiComponentType.BUTTON);
+    let xsBtnKey = btnKey.plusTrait(UiComponentTrait.XS);
+    let toggleBtnKey = UiComponentStyleKey.plain(UiComponentType.TOGGLE_BUTTON);
+    let xsToggleBtnKey = toggleBtnKey.plusTrait(UiComponentTrait.XS);
+    return DefaultUiStyler.create().setH1Font(FontId.of("kenny-thick-30")).setH2Font(FontId.of("kenny-thick-26")).setH3Font(FontId.of("kenny-thick-24")).setExtraLargeTextFont(FontId.of("kenny-mini-22")).setLargeTextFont(FontId.of("kenny-mini-20")).setMediumTextFont(FontId.of("kenny-mini-18")).setSmallTextFont(FontId.of("kenny-mini-16")).setButtonLabelFont(FontId.of("kenny-mini-18")).setFieldLabelFont(FontId.of("kenny-mini-16")).setFieldValueFont(FontId.of("kenny-mini-16")).setSelectItemTextFont(FontId.of("kenny-mini-18")).setSelectItemHeight(20).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_UP), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-up-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-up-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-up-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_DOWN), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-down-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-down-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-down-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_LEFT), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-left-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-left-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-left-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_RIGHT), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-right-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-right-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-right-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(btnKey.plusTrait(UiComponentTrait.S), btnKey.plusTrait(PlayUis.BRAKE), UiComponentStyle.create())).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.PUNCH), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-punch-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-punch-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-punc-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsToggleBtnKey, toggleBtnKey.plusTrait(PlayUis.WALK_RUN), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.OFF_TEXTURE, TextureId.of("button-walk-up"), UiComponentStylePropertyKey.ON_TEXTURE, TextureId.of("button-run-down"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.CIRCLE_PUNCH), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-punch-circle-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-punch-circle-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-punc-circle-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.CIRCLE_KICK), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-kick-circle-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-kick-circle-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-kick-circle-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.CIRCLE_SPECIAL), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-special-circle-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-special-circle-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-special-circle-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.CIRCLE_BLOCK), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-block-circle-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-block-circle-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-block-circle-disabled")))));
+  }
+
+  static create916Panel() {
+    return Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setClipRegion(false).setRegionFnc((t) => {
+  if (t.aspect()>9/16) {
+    return Rect2.create(t.width()/2-(t.height()*9/16)/2, 0, t.height()*9/16, t.height());
+  }
+  else {
+    return Rect2.create(0, 0, t.width(), t.height());
+  }
+});
+  }
+
+  static createExitButton(action) {
+    return Button.create().addTrait(UiComponentTrait.CROSS).setRegionFnc(UiRegionFncs.rightTop(30, 0, 30, 30)).addOnClickAction(action);
+  }
+
+  static createPauseButton(action) {
+    return Button.create().addTrait(UiComponentTrait.HAMBURGER).setRegionFnc(UiRegionFncs.rightTop(30, 0, 30, 30)).addOnClickAction(action);
+  }
+
+}
+classRegistry.PlayUis = PlayUis;
+class ActorDetectionSensor extends Behavior {
+  actorTags = new HashSet();
+  detectedActors = Collections.emptySet();
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "ActorDetectionSensor";
+  }
+
+  guardInvariants() {
+  }
+
+  move(dt, inputs) {
+    const newDetected = new HashSet();
+    this.world().actors().forEach(ActorId.ROOT, (act) => {
+  for (let tag of this.actorTags) {
+    if (act.hasTag(tag)) {
+      newDetected.add(act);
+      break;
+    }
+  }
+});
+    this.detectedActors = Collections.unmodifiableSet(newDetected);
+  }
+
+  getDetectedActors() {
+    return this.detectedActors;
+  }
+
+  addActorTag(actorTag) {
+    Guard.notNull(actorTag, "actorTag cannot be null");
+    this.actorTags.add(actorTag);
+    return this;
+  }
+
+  toString() {
+  }
+
+  static create(key) {
+    let res = new ActorDetectionSensor(key);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.ActorDetectionSensor = ActorDetectionSensor;
+class AudioBehavior extends Behavior {
+  musicVolume = 10;
+  soundVolume = 100;
+  musicPlaybackControl = null;
+  musicPlaybackMode = AudioPlaybackMode.PLAY;
+  musicVolumeChangeSpeed = 0;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "AudioBehavior";
+  }
+
+  guardInvariants() {
+  }
+
+  move(dt, inputs) {
+    let mpc = this.musicPlaybackControl;
+    if (mpc!=null) {
+      if (this.musicPlaybackMode.equals(AudioPlaybackMode.FADE_IN)) {
+        let targetVolume = this.musicVolume/100;
+        let volume = mpc.getGain();
+        volume = FMath.min(volume+this.musicVolumeChangeSpeed*dt, targetVolume);
+        mpc.setGain(volume);
+        if (volume==targetVolume) {
+          this.musicPlaybackMode = AudioPlaybackMode.PLAY;
+        }
+      }
+      else if (this.musicPlaybackMode.equals(AudioPlaybackMode.FADE_OUT)) {
+        let volume = mpc.getGain();
+        volume = FMath.max(volume-this.musicVolumeChangeSpeed*dt, 0);
+        if (volume<=0.001) {
+          mpc.stop();
+          this.musicPlaybackControl = null;
+        }
+        else {
+          mpc.setGain(volume);
+        }
+      }
+      else if (this.musicPlaybackMode.equals(AudioPlaybackMode.PLAY)) {
+        let targetVolume = this.musicVolume/100;
+        let volume = mpc.getGain();
+        if (targetVolume!=volume) {
+          mpc.setGain(targetVolume);
+        }
+      }
+    }
+  }
+
+  getMusicVolume() {
+    return this.musicVolume;
+  }
+
+  getSoundVolume() {
+    return this.soundVolume;
+  }
+
+  isMusicPlaying() {
+    return this.musicPlaybackControl!=null;
+  }
+
+  playSound(soundId) {
+    if (this.soundVolume>0) {
+      this.world().audio().preparePlayback(AudioPlaybackId.random(), soundId).setGain(this.soundVolume/100).setLoop(false).play();
+    }
+    return this;
+  }
+
+  playRandomSound(soundIds) {
+    this.playSound(Randoms.pickOne(soundIds));
+    return this;
+  }
+
+  fadeInAndPlayMusic(trackId, fadeInTime) {
+    if (this.musicPlaybackControl!=null) {
+      this.musicPlaybackControl.stop();
+      this.musicPlaybackControl = null;
+    }
+    this.musicVolumeChangeSpeed = this.musicVolume/fadeInTime;
+    this.musicPlaybackControl = this.world().audio().preparePlayback(AudioPlaybackId.random(), trackId).setGain(0.001).setLoop(true).play();
+    this.musicPlaybackMode = AudioPlaybackMode.FADE_IN;
+    return this;
+  }
+
+  fadeOutAndStopMusic(fadeOutTime) {
+    if (this.musicPlaybackControl==null) {
+      return this;
+    }
+    if (fadeOutTime<=0) {
+      this.musicPlaybackControl.stop();
+      this.musicPlaybackControl = null;
+      return this;
+    }
+    this.musicVolumeChangeSpeed = this.musicPlaybackControl.getGain()/fadeOutTime;
+    this.musicPlaybackMode = AudioPlaybackMode.FADE_OUT;
+    return this;
+  }
+
+  stopAll() {
+    this.world().audio().stopAll();
+    this.musicPlaybackControl = null;
+    return this;
+  }
+
+  static create(key) {
+    let res = new AudioBehavior(key);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.AudioBehavior = AudioBehavior;
+const createAudioPlaybackMode = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
+      }
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const AudioPlaybackMode = Object.freeze({
+  FADE_IN: createAudioPlaybackMode("FADE_IN"),
+  PLAY: createAudioPlaybackMode("PLAY"),
+  FADE_OUT: createAudioPlaybackMode("FADE_OUT"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
+      }
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
+class BloodBehavior extends Behavior {
+  rigidBody;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "BloodBehavior";
+  }
+
+  guardInvariants() {
+  }
+
+  init() {
+    this.rigidBody = this.actor().getComponent("RigidBodyComponent");
+  }
+
+  move(dt, inputs) {
+  }
+
+  lateMove(dt, inputs) {
+    if (this.rigidBody.isKinematic()) {
+      return ;
+    }
+    for (let cmp of this.actor().getComponents()) {
+      if (!(cmp instanceof ColliderComponent)) {
+        continue;
+      }
+      let collider = cmp;
+      let cols = this.world().collisions().getColliderIntersections(collider);
+      if (!cols.isEmpty()) {
+        this.rigidBody.setVelocity(Vec3.ZERO);
+        this.rigidBody.setAngularVelocity(Vec3.ZERO);
+        this.rigidBody.setKinematic(true);
+        return ;
+      }
+    }
+  }
+
+  setPrefabProperties(idMapping, properties) {
+  }
+
+  static create(key) {
+    let res = new BloodBehavior(key);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.BloodBehavior = BloodBehavior;
+class CameraShiftBehavior extends Behavior {
+  cameraFovy;
+  cameraController;
+  targetTurn = -600;
+  aspect = -1;
+  basePosOffset = Vec3.BACKWARD;
+  baseLookAtOffset = Vec3.ZERO;
+  basePosK = -1;
+  baseLookAtK = -1;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "CameraShiftBehavior";
+  }
+
+  guardInvariants() {
+  }
+
+  init() {
+    this.cameraFovy = this.actor().getComponent("CameraFovyComponent");
+    this.cameraController = this.actor().getComponent("CameraControllerComponent");
+    this.basePosOffset = this.cameraController.getPosOffset();
+    this.baseLookAtOffset = this.cameraController.getLookAtOffset();
+    this.basePosK = this.cameraController.getPosK();
+    this.baseLookAtK = this.cameraController.getLookAtK();
+  }
+
+  move(dt, inputs) {
+    let targetId = this.cameraController.getTargetId();
+    if (this.world().actors().exists(targetId)) {
+      let tracked = this.world().actors().get(targetId).getComponent("CharacterBehavior");
+      let tt = tracked.getState().getTargetTurn();
+      let asc = this.cameraFovy.getDisplaySize().aspect();
+      if (tt!=this.targetTurn||this.aspect!=asc) {
+        let pk = this.basePosK;
+        let lak = this.baseLookAtK;
+        this.aspect = asc;
+        this.targetTurn = tt;
+        let xFact = 1;
+        let zFact = 1;
+        if (this.aspect>2) {
+          xFact = 3;
+          zFact = 1;
+          pk = this.basePosK;
+          lak = this.baseLookAtK;
+        }
+        else if (this.aspect>1) {
+          xFact = 2.2;
+          zFact = 1.1;
+          pk = FMath.min(1, 1.5*this.basePosK);
+          lak = FMath.min(1, 1.5*this.baseLookAtK);
+        }
+        else if (this.aspect>0.75) {
+          xFact = 1.8;
+          zFact = 1.2;
+          pk = FMath.min(1, 2*this.basePosK);
+          lak = FMath.min(1, 2*this.baseLookAtK);
+        }
+        else if (this.aspect>0.5) {
+          xFact = 1.5;
+          zFact = 1.3;
+          pk = FMath.min(1, 2.5*this.basePosK);
+          lak = FMath.min(1, 2.5*this.baseLookAtK);
+        }
+        else {
+          xFact = 1.2;
+          zFact = 1.4;
+          pk = FMath.min(1, 3*this.basePosK);
+          lak = FMath.min(1, 3*this.baseLookAtK);
+        }
+        let mx = xFact*FMath.sin(this.targetTurn);
+        let mz = zFact*this.basePosOffset.z();
+        this.cameraController.setPosOffset(this.basePosOffset.withX(mx).withZ(mz)).setLookAtOffset(this.baseLookAtOffset.withX(mx)).setPosK(pk).setLookAtK(lak);
+      }
+    }
+  }
+
+  toString() {
+  }
+
+  static create(key) {
+    let res = new CameraShiftBehavior(key);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.CameraShiftBehavior = CameraShiftBehavior;
+const createCharacterAction = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
+      }
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const CharacterAction = Object.freeze({
+  IDLE: createCharacterAction("IDLE"),
+  CROUCH_IDLE: createCharacterAction("CROUCH_IDLE"),
+  RUN: createCharacterAction("RUN"),
+  CROUCH_WALK: createCharacterAction("CROUCH_WALK"),
+  JUMP: createCharacterAction("JUMP"),
+  FLY: createCharacterAction("FLY"),
+  LAND: createCharacterAction("LAND"),
+  ATTACK: createCharacterAction("ATTACK"),
+  BLOCK: createCharacterAction("BLOCK"),
+  TIRED: createCharacterAction("TIRED"),
+  HIT: createCharacterAction("HIT"),
+  DEATH: createCharacterAction("DEATH"),
+  CELEBRATE: createCharacterAction("CELEBRATE"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
+      }
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
+const createCharacterAiAction = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
+      }
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const CharacterAiAction = Object.freeze({
+  WAIT: createCharacterAiAction("WAIT"),
+  RUN: createCharacterAiAction("RUN"),
+  ENSURE_SPEED: createCharacterAiAction("ENSURE_SPEED"),
+  JUMP: createCharacterAiAction("JUMP"),
+  FLY: createCharacterAiAction("FLY"),
+  ATTACK: createCharacterAiAction("ATTACK"),
+  BLOCK: createCharacterAiAction("BLOCK"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
+      }
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
+class CharacterAiStep {
+  action;
+  maxTime;
+  distance;
+  direction;
+  speed;
+  constructor() {
+  }
+
+  getClass() {
+    return "CharacterAiStep";
+  }
+
+  guardInvariants() {
+  }
+
+  getAction() {
+    return this.action;
+  }
+
+  actionEquals(act) {
+    return this.action.equals(act);
+  }
+
+  getMaxTime() {
+    return this.maxTime;
+  }
+
+  getDistance() {
+    return this.distance;
+  }
+
+  getDirection() {
+    return this.direction;
+  }
+
+  getSpeed() {
+    return this.speed;
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
+  toString() {
+  }
+
+  static create(action, maxTime, distance, direction, speed) {
+    let res = new CharacterAiStep();
+    res.action = action;
+    res.maxTime = maxTime;
+    res.distance = distance;
+    res.direction = direction;
+    res.speed = speed;
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.CharacterAiStep = CharacterAiStep;
+class CharacterAttackConfig {
+  animationKey;
+  stamina;
+  damage;
+  impulse;
+  singleHit = true;
+  hitTime;
+  hitBoxes;
+  distance;
+  constructor() {
+  }
+
+  getClass() {
+    return "CharacterAttackConfig";
+  }
+
+  guardInvariants() {
+  }
+
+  getAnimationKey() {
+    return this.animationKey;
+  }
+
+  withAnimationKey(animationKey) {
+    let res = new CharacterAttackConfig();
+    res.animationKey = animationKey;
+    res.stamina = this.stamina;
+    res.damage = this.damage;
+    res.impulse = this.impulse;
+    res.singleHit = this.singleHit;
+    res.hitTime = this.hitTime;
+    res.hitBoxes = this.hitBoxes;
+    res.distance = this.distance;
+    res.guardInvariants();
+    return res;
+  }
+
+  getStamina() {
+    return this.stamina;
+  }
+
+  withStamina(stamina) {
+    let res = new CharacterAttackConfig();
+    res.animationKey = this.animationKey;
+    res.stamina = stamina;
+    res.damage = this.damage;
+    res.impulse = this.impulse;
+    res.singleHit = this.singleHit;
+    res.hitTime = this.hitTime;
+    res.hitBoxes = this.hitBoxes;
+    res.distance = this.distance;
+    res.guardInvariants();
+    return res;
+  }
+
+  getDamage() {
+    return this.damage;
+  }
+
+  getRandomDamage() {
+    return Randoms.nextFloat(this.damage.min(), this.damage.max());
+  }
+
+  withDamange(damage) {
+    let res = new CharacterAttackConfig();
+    res.animationKey = this.animationKey;
+    res.stamina = this.stamina;
+    res.damage = damage;
+    res.impulse = this.impulse;
+    res.singleHit = this.singleHit;
+    res.hitTime = this.hitTime;
+    res.hitBoxes = this.hitBoxes;
+    res.distance = this.distance;
+    res.guardInvariants();
+    return res;
+  }
+
+  getImpulse() {
+    return this.impulse;
+  }
+
+  getRandomImpulse() {
+    return Randoms.nextFloat(this.impulse.min(), this.impulse.max());
+  }
+
+  withInpulse(impulse) {
+    let res = new CharacterAttackConfig();
+    res.animationKey = this.animationKey;
+    res.stamina = this.stamina;
+    res.damage = this.damage;
+    res.impulse = impulse;
+    res.singleHit = this.singleHit;
+    res.hitTime = this.hitTime;
+    res.hitBoxes = this.hitBoxes;
+    res.distance = this.distance;
+    res.guardInvariants();
+    return res;
+  }
+
+  isSingleHit() {
+    return this.singleHit;
+  }
+
+  withSingleHit(singleHit) {
+    let res = new CharacterAttackConfig();
+    res.animationKey = this.animationKey;
+    res.stamina = this.stamina;
+    res.damage = this.damage;
+    res.impulse = this.impulse;
+    res.singleHit = singleHit;
+    res.hitTime = this.hitTime;
+    res.hitBoxes = this.hitBoxes;
+    res.distance = this.distance;
+    res.guardInvariants();
+    return res;
+  }
+
+  getHitTime() {
+    return this.hitTime;
+  }
+
+  withHitTime(hitTime) {
+    let res = new CharacterAttackConfig();
+    res.animationKey = this.animationKey;
+    res.stamina = this.stamina;
+    res.damage = this.damage;
+    res.impulse = this.impulse;
+    res.singleHit = this.singleHit;
+    res.hitTime = hitTime;
+    res.hitBoxes = this.hitBoxes;
+    res.distance = this.distance;
+    res.guardInvariants();
+    return res;
+  }
+
+  isHitTime(start, end) {
+    return !(end<this.hitTime.min()||start>this.hitTime.max());
+  }
+
+  getHitBoxes() {
+    return this.hitBoxes;
+  }
+
+  withHitBoxes(hitBoxes) {
+    let res = new CharacterAttackConfig();
+    res.animationKey = this.animationKey;
+    res.stamina = this.stamina;
+    res.damage = this.damage;
+    res.impulse = this.impulse;
+    res.singleHit = this.singleHit;
+    res.hitTime = this.hitTime;
+    res.hitBoxes = Dut.copyImmutableList(hitBoxes);
+    res.distance = this.distance;
+    res.guardInvariants();
+    return res;
+  }
+
+  getDistance() {
+    return this.distance;
+  }
+
+  withDistance(distance) {
+    let res = new CharacterAttackConfig();
+    res.animationKey = this.animationKey;
+    res.stamina = this.stamina;
+    res.damage = this.damage;
+    res.impulse = this.impulse;
+    res.singleHit = this.singleHit;
+    res.hitTime = this.hitTime;
+    res.hitBoxes = this.hitBoxes;
+    res.distance = distance;
+    res.guardInvariants();
+    return res;
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
+  toString() {
+  }
+
+  static createDefault() {
+    let res = new CharacterAttackConfig();
+    res.animationKey = MeshAnimationKey.of("attack");
+    res.stamina = 100;
+    res.damage = Interval2.create(10, 20);
+    res.impulse = Interval2.create(10, 20);
+    res.singleHit = true;
+    res.hitTime = Interval2.create(0, 1);
+    res.hitBoxes = Collections.emptyList();
+    res.distance = Interval2.create(0, 1);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.CharacterAttackConfig = CharacterAttackConfig;
+class CharacterBehavior extends Behavior {
+  config = CharacterConfig.create();
+  state = CharacterState.create();
+  transform;
+  rigidBody;
+  grounded;
+  fallVelocity = Vec3.ZERO;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "CharacterBehavior";
+  }
+
+  guardInvariants() {
+  }
+
+  init() {
+    this.transform = this.actor().getComponent("TransformComponent");
+    this.rigidBody = this.actor().getComponent("RigidBodyComponent");
+    this.grounded = this.actor().getComponent("GroundedComponent");
+    this.state.setConfig(this.config);
+    this.state.setAction(CharacterAction.IDLE);
+  }
+
+  move(dt, inputs) {
+    if (!this.grounded.isGrounded()) {
+      this.fallVelocity = this.rigidBody.getVelocity();
+    }
+  }
+
+  lateMove(dt, inputs) {
+  }
+
+  getConfig() {
+    return this.config;
+  }
+
+  getState() {
+    return this.state;
+  }
+
+  getPos() {
+    return this.transform.getPos();
+  }
+
+  getVelocity() {
+    return this.rigidBody.getVelocity();
+  }
+
+  isGrounded() {
+    return this.grounded.isGrounded();
+  }
+
+  getFallVelocity() {
+    return this.fallVelocity;
+  }
+
+  toString() {
+  }
+
+  static create(key) {
+    let res = new CharacterBehavior(key);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.CharacterBehavior = CharacterBehavior;
+class CharacterConfig {
+  maxHealth = 100;
+  maxStamina = 100;
+  staminaRecovery = 20;
+  staminaTiredRecovery = 0;
+  blockStamina = 18;
+  airFriction = 3;
+  groundFriction = 200;
+  walkForce = 300;
+  runForce = 1000;
+  crouchWalkForce = 150;
+  airForce = 15;
+  turnSpeed = 4*FMath.PI;
+  jumpUpImpulse = 100;
+  landVelocity = 15;
+  sounds = Dut.map("sfx-hit", Dut.list(AudioTrackId.of("man-hit-1"), AudioTrackId.of("man-hit-2"), AudioTrackId.of("man-hit-3"), AudioTrackId.of("man-hit-4"), AudioTrackId.of("man-hit-5")), "sfx-death", Dut.list(AudioTrackId.of("man-death-1"), AudioTrackId.of("man-death-2"), AudioTrackId.of("man-death-3")), "sfx-attack", Dut.list(AudioTrackId.of("man-attack-1"), AudioTrackId.of("man-attack-2"), AudioTrackId.of("man-attack-3"), AudioTrackId.of("man-attack-4"), AudioTrackId.of("man-attack-5"), AudioTrackId.of("man-attack-6"), AudioTrackId.of("man-attack-7")), "sfx-land", Dut.list(AudioTrackId.of("man-land-1")));
+  attacks = Dut.immutableMap("jab", CharacterAttackConfig.createDefault().withAnimationKey(MeshAnimationKey.of("fight-jab")).withStamina(20).withDamange(Interval2.create(5, 10)).withInpulse(Interval2.create(10, 20)).withSingleHit(true).withHitTime(Interval2.create(0.15, 0.22)).withHitBoxes(Dut.list(ComponentKey.of("hand-left-hitbox"))).withDistance(Interval2.create(0.7, 0.87)), "cross", CharacterAttackConfig.createDefault().withAnimationKey(MeshAnimationKey.of("fight-cross")).withStamina(20).withDamange(Interval2.create(10, 15)).withInpulse(Interval2.create(20, 30)).withSingleHit(true).withHitTime(Interval2.create(0.2, 0.32)).withHitBoxes(Dut.list(ComponentKey.of("hand-right-hitbox"))).withDistance(Interval2.create(0.6, 0.83)), "kick", CharacterAttackConfig.createDefault().withAnimationKey(MeshAnimationKey.of("fight-kick")).withStamina(40).withDamange(Interval2.create(10, 20)).withInpulse(Interval2.create(40, 60)).withSingleHit(true).withHitTime(Interval2.create(0.27, 0.31)).withHitBoxes(Dut.list(ComponentKey.of("shin-right-hitbox"), ComponentKey.of("foot-right-hitbox"))).withDistance(Interval2.create(0.6, 1)), "special", CharacterAttackConfig.createDefault().withAnimationKey(MeshAnimationKey.of("backflip")).withStamina(95).withDamange(Interval2.create(500, 1000)).withInpulse(Interval2.create(20, 50)).withSingleHit(false).withHitTime(Interval2.create(0.35, 0.6)).withHitBoxes(Dut.list(ComponentKey.of("shin-left-hitbox"), ComponentKey.of("shin-right-hitbox"), ComponentKey.of("foot-left-hitbox"), ComponentKey.of("foot-right-hitbox"))).withDistance(Interval2.create(0.6, 1.1)));
+  blockDamageRatio = 0.1;
+  shakeDamage = 2;
+  jumpOverDistance = Interval2.create(1, 2);
+  jumpOverMinSpeed = 1.9;
+  constructor() {
+  }
+
+  getClass() {
+    return "CharacterConfig";
+  }
+
+  guardInvariants() {
+  }
+
+  getMaxHealth() {
+    return this.maxHealth;
+  }
+
+  getMaxStamina() {
+    return this.maxStamina;
+  }
+
+  getStaminaRecovery() {
+    return this.staminaRecovery;
+  }
+
+  getStaminaTiredRecovery() {
+    return this.staminaTiredRecovery;
+  }
+
+  getBlockStamina() {
+    return this.blockStamina;
+  }
+
+  getAirFriction() {
+    return this.airFriction;
+  }
+
+  getGroundFriction() {
+    return this.groundFriction;
+  }
+
+  getWalkForce() {
+    return this.walkForce;
+  }
+
+  getRunForce() {
+    return this.runForce;
+  }
+
+  getCrouchWalkForce() {
+    return this.crouchWalkForce;
+  }
+
+  getAirForce() {
+    return this.airForce;
+  }
+
+  getTurnSpeed() {
+    return this.turnSpeed;
+  }
+
+  getJumpUpImpulse() {
+    return this.jumpUpImpulse;
+  }
+
+  getLandVelocity() {
+    return this.landVelocity;
+  }
+
+  getAttacks() {
+    return this.attacks;
+  }
+
+  getAttack(attack) {
+    return this.attacks.get(attack);
+  }
+
+  getAttackDistance(eppct) {
+    let min = 100000;
+    let max = -100000;
+    for (let ak of this.attacks.keySet()) {
+      let dist = this.attacks.get(ak).getDistance();
+      min = FMath.min(min, dist.min());
+      max = FMath.max(max, dist.max());
+    }
+    let length = max-min;
+    let epsilon = length*(eppct-1)/2;
+    return Interval2.create(min-epsilon, max+epsilon);
+  }
+
+  getBlockDamageRatio() {
+    return this.blockDamageRatio;
+  }
+
+  getShakeDamage() {
+    return this.shakeDamage;
+  }
+
+  getJumpOverDistance() {
+    return this.jumpOverDistance;
+  }
+
+  getJumpOverMinSpeed() {
+    return this.jumpOverMinSpeed;
+  }
+
+  getSounds(category) {
+    return this.sounds.getOrDefault(category, Collections.emptyList());
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
+  toString() {
+  }
+
+  static create() {
+    let res = new CharacterConfig();
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.CharacterConfig = CharacterConfig;
+const createCharacterInputType = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
+      }
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const CharacterInputType = Object.freeze({
+  NONE: createCharacterInputType("NONE"),
+  CONTROLLER: createCharacterInputType("CONTROLLER"),
+  AI: createCharacterInputType("AI"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
+      }
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
+class CharacterState {
+  config = CharacterConfig.create();
+  health = 100;
+  stamina = 100;
+  action = CharacterAction.IDLE;
+  turn = FMath.PI_HALF;
+  targetTurn = FMath.PI_HALF;
+  attack = null;
+  attackHit = false;
+  constructor() {
+  }
+
+  getClass() {
+    return "CharacterState";
+  }
+
+  guardInvariants() {
+  }
+
+  getConfig() {
+    return this.config;
+  }
+
+  setConfig(config) {
+    Guard.notNull(config, "config cannot be null");
+    this.config = config;
+    return this;
+  }
+
+  getHealth() {
+    return this.health;
+  }
+
+  getHealthRatio() {
+    return this.health/this.config.getMaxHealth();
+  }
+
+  setHealth(health) {
+    this.health = health;
+    return this;
+  }
+
+  changeHealth(dHealth) {
+    this.health = this.health+dHealth;
+    return this;
+  }
+
+  getStamina() {
+    return this.stamina;
+  }
+
+  getStaminaRatio() {
+    return this.stamina/this.config.getMaxStamina();
+  }
+
+  setStamina(stamina) {
+    this.stamina = stamina;
+    return this;
+  }
+
+  reduceStamina(delta) {
+    this.stamina = FMath.max(0, this.stamina-delta);
+    return this;
+  }
+
+  actionEquals(act) {
+    return this.action.equals(act);
+  }
+
+  actionNotEquals(act) {
+    return !this.action.equals(act);
+  }
+
+  getAction() {
+    return this.action;
+  }
+
+  setAction(action) {
+    this.action = action;
+    return this;
+  }
+
+  getTurn() {
+    return this.turn;
+  }
+
+  setTurn(turn) {
+    this.turn = turn;
+    return this;
+  }
+
+  getTargetTurn() {
+    return this.targetTurn;
+  }
+
+  setTargetTurn(targetTurn) {
+    this.targetTurn = targetTurn;
+    return this;
+  }
+
+  getAttack() {
+    return this.attack;
+  }
+
+  setAttack(attack) {
+    this.attack = attack;
+    return this;
+  }
+
+  isAttackHit() {
+    return this.attackHit;
+  }
+
+  setAttackHit(attackHit) {
+    this.attackHit = attackHit;
+    return this;
+  }
+
+  toString() {
+  }
+
+  static create() {
+    let res = new CharacterState();
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.CharacterState = CharacterState;
+class Combat2AudienceBehavior extends Behavior {
+  animationPlayer;
+  model;
+  gameMaster;
+  gameState;
+  audio;
+  animation = null;
+  animationLifetime = 0;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "Combat2AudienceBehavior";
+  }
+
+  guardInvariants() {
+  }
+
+  init() {
+    this.model = this.actor().getComponent("ModelComponent");
+    let animCol = this.world().assets().get("MeshAnimationCollection", MeshAnimationCollectionId.of(this.model.getModelId().id()));
+    this.chooseNextAction();
+    this.animationPlayer = MeshAnimationPlayer.create(animCol, this.animation);
+  }
+
+  move(dt, inputs) {
+    this.animationLifetime = this.animationLifetime-dt;
+    if (this.animationLifetime<=0||this.animationPlayer.isEnd()) {
+      this.chooseNextAction();
+      this.animationPlayer.play(this.animation, MeshAnimationPlayConfig.RESTART);
+    }
+    let step = this.animationPlayer.move(dt);
+    this.model.setInterpolation(step.getInterpolation());
+    this.model.setPose(step.getPose());
+  }
+
+  lateMove(dt, inputs) {
+  }
+
+  onMessage(message) {
+    if (message.typeEquals(WorldActors.GAME_STATE_MESSAGE_TYPE)) {
+      this.gameState = message.getPayload("CombatGameState");
+    }
+  }
+
+  setPrefabProperties(idMapping, properties) {
+  }
+
+  chooseNextAction() {
+    let rnd = Randoms.nextFloat(0, 0.9);
+    if (rnd>0.75) {
+      this.animation = MeshAnimationKey.of("idle-talking");
+    }
+    else if (rnd>0.5) {
+      this.animation = MeshAnimationKey.of("idle-look-around");
+    }
+    else if (rnd>0.25) {
+      this.animation = MeshAnimationKey.of("dance");
+    }
+    else {
+      this.animation = MeshAnimationKey.of("idle");
+    }
+    this.animationLifetime = Randoms.nextFloat(3, 5);
+  }
+
+  toString() {
+  }
+
+  static create(key) {
+    let res = new Combat2AudienceBehavior(key);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.Combat2AudienceBehavior = Combat2AudienceBehavior;
+class Combat2BaseFighterBehavior extends Behavior {
+  character;
+  animationPlayer;
+  transform;
+  model;
+  rigidBody;
+  sensor;
+  inputBehavior;
+  gameMaster;
+  gameState;
+  audio;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "Combat2BaseFighterBehavior";
+  }
+
+  guardInvariants() {
+  }
+
+  init() {
+    this.character = this.actor().getComponent("CharacterBehavior");
+    this.transform = this.actor().getComponent("TransformComponent");
+    this.model = this.actor().getComponent("ModelComponent");
+    this.rigidBody = this.actor().getComponent("RigidBodyComponent");
+    this.sensor = this.actor().getComponent("ActorDetectionSensor");
+    this.inputBehavior = this.actor().getComponent("Combat2CharacterInputBehavior");
+    let animCol = this.world().assets().get("MeshAnimationCollection", MeshAnimationCollectionId.of(this.model.getModelId().id()));
+    this.animationPlayer = MeshAnimationPlayer.create(animCol, MeshAnimationKey.of("idle"));
+    this.gameMaster = this.world().actors().get(WorldActors.WORLD).getComponent("CombatGameMasterBehavior");
+    this.gameState = this.gameMaster.getGameState();
+    this.audio = this.world().actors().get(WorldActors.WORLD).getComponent("AudioBehavior");
+  }
+
+  move(dt, inputs) {
+    let chInput = this.inputBehavior.getInput();
+    if (!this.gameState.equals(CombatGameState.COMBAT)) {
+      chInput = CombatCharacterInput.ZERO;
+    }
+    this.handleState(dt, chInput);
+    let config = this.character.getConfig();
+    let state = this.character.getState();
+    let actors = this.sensor.getDetectedActors();
+    for (let act of actors) {
+      let tc = act.getComponent("TransformComponent");
+      let otherX = tc.getPos().x();
+      let x = this.transform.getPos().x();
+      if (otherX>=x) {
+        state.setTargetTurn(FMath.PI_HALF);
+      }
+      else {
+        state.setTargetTurn(-FMath.PI_HALF);
+      }
+    }
+    let vx = this.rigidBody.getVelocity().x();
+    let vz = this.rigidBody.getVelocity().z();
+    let friction = this.character.isGrounded()?config.getGroundFriction():config.getAirFriction();
+    this.rigidBody.applyForce(this.transform.getPos(), Vec3.create(-friction*vx, 0, -friction*vz));
+    let stepStartTime = this.animationPlayer.getTime();
+    let step = this.animationPlayer.move(dt);
+    if (!step.getTriggers().isEmpty()) {
+      for (let trigger of step.getTriggers()) {
+        if (trigger.equals("landing-dust")) {
+          this.createLandingDust();
+        }
+        else {
+          let soundIds = this.character.getConfig().getSounds(trigger);
+          if (soundIds.isEmpty()) {
+            continue;
+          }
+          this.audio.playRandomSound(soundIds);
+        }
+      }
+    }
+    if (state.actionEquals(CharacterAction.ATTACK)) {
+      let ac = state.getAttack();
+      if ((!state.isAttackHit()||!ac.isSingleHit())&&ac.isHitTime(stepStartTime, step.getTime())) {
+        let actorHits = new HashMap();
+        let actorHitPos = new HashMap();
+        for (let hbKey of ac.getHitBoxes()) {
+          let cc = this.actor().getComponentByKey("ColliderComponent", hbKey);
+          let hits = this.world().collisions().getColliderIntersections(cc);
+          for (let hit of hits) {
+            if (!actorHits.containsKey(hit.getActor().getId())) {
+              actorHits.put(hit.getActor().getId(), new HashSet());
+            }
+            actorHits.get(hit.getActor().getId()).add(hit.getZone());
+            actorHitPos.put(hit.getActor().getId(), cc.toGlobal(Vec3.ZERO));
+          }
+        }
+        if (!actorHits.isEmpty()) {
+          state.setAttackHit(true);
+          let hitDir = this.transform.toGlobalRot(Vec3.FORWARD);
+          for (let actorId of actorHits.keySet()) {
+            let hitPos = actorHitPos.get(actorId);
+            let damage = ac.getRandomDamage()*(ac.isSingleHit()?1:dt);
+            let hitMsg = HitMessage.create(hitPos, hitDir, damage, ac.getRandomImpulse(), actorHits.get(actorId));
+            let hittedActor = this.world().actors().get(actorId);
+            hittedActor.sendMessage(ActorMessage.create(ActorMessageType.HIT_RECEIVED, hitMsg));
+          }
+        }
+      }
+    }
+    this.model.setInterpolation(step.getInterpolation());
+    this.model.setPose(step.getPose());
+    this.transform.setRot(Quaternion.rotY(state.getTurn()));
+  }
+
+  lateMove(dt, inputs) {
+    if (this.transform.getPos().y()<-0.05) {
+      this.transform.setPos(this.transform.getPos().withY(-0.05));
+    }
+    this.transform.setPos(this.transform.getPos().withZ(0));
+  }
+
+  onMessage(message) {
+    if (message.typeEquals(ActorMessageType.HIT_RECEIVED)) {
+      let config = this.character.getConfig();
+      let state = this.character.getState();
+      if (state.actionEquals(CharacterAction.DEATH)) {
+        return ;
+      }
+      let hitMsg = message.getPayload("HitMessage");
+      let damage = hitMsg.getDamage()*(state.actionNotEquals(CharacterAction.BLOCK)?1:config.getBlockDamageRatio());
+      state.changeHealth(-damage);
+      this.rigidBody.applyImpulse(hitMsg.getPos(), hitMsg.getDir().scale(hitMsg.getImpulse()));
+      if (state.actionNotEquals(CharacterAction.HIT)&&state.actionNotEquals(CharacterAction.BLOCK)&&hitMsg.getDamage()>config.getShakeDamage()) {
+        if (hitMsg.getZones().contains(ColliderZone.HEAD)) {
+          this.animationPlayer.play(MeshAnimationKey.of("hit-head"), MeshAnimationPlayConfig.PLAY);
+          state.setAction(CharacterAction.HIT);
+        }
+        else {
+          state.setAction(CharacterAction.HIT);
+          this.animationPlayer.play(MeshAnimationKey.of("hit-stomach"), MeshAnimationPlayConfig.PLAY);
+        }
+      }
+      let shakeMsg = ActorMessage.create(ActorMessageType.CAMERA_SHAKE, CameraShake.create(state.actionEquals(CharacterAction.BLOCK)?0.05:0.1, 0.2));
+      this.sendMessage(WorldActors.CAMERA, shakeMsg);
+      let numBloodParticles = state.actionEquals(CharacterAction.BLOCK)?0:20;
+      let prefab = this.world().assets().get("ActorPrefab", WorldActors.BLOOD_ACTOR_PREFAB_ID);
+      for (let i = 0; i<numBloodParticles; ++i) {
+        let velRand = Vec3.create(Randoms.nextFloat(0, 2*hitMsg.getImpulse())-hitMsg.getImpulse(), Randoms.nextFloat(0, 2*hitMsg.getImpulse())-hitMsg.getImpulse(), Randoms.nextFloat(0, 2*hitMsg.getImpulse())-hitMsg.getImpulse());
+        let bloodActor = this.world().constructActor(CreateActorRequest.create(prefab, null, hitMsg.getPos(), Quaternion.ZERO_ROT));
+        let rb = bloodActor.getComponent("RigidBodyComponent");
+        rb.setVelocity(hitMsg.getDir().scale(hitMsg.getImpulse()*0.1).addScaled(velRand, 0.1));
+      }
+    }
+    else if (message.typeEquals(WorldActors.GAME_STATE_MESSAGE_TYPE)) {
+      this.gameState = message.getPayload("CombatGameState");
+    }
+  }
+
+  handleState(dt, input) {
+    let config = this.character.getConfig();
+    let state = this.character.getState();
+    if (this.character.isGrounded()&&state.getHealth()<=0&&state.actionNotEquals(CharacterAction.DEATH)) {
+      state.setAction(CharacterAction.DEATH);
+      this.animationPlayer.play(MeshAnimationKey.of(Randoms.nextFloat(0, 1)<0.5?"death-fall-backward":"death-fall-forward"), MeshAnimationPlayConfig.PLAY);
+      let collider = this.actor().getComponentByKey("ColliderComponent", ComponentKey.of("body-collider"));
+      collider.setLayer(CollisionLayer.BODY_DEAD);
+      this.gameMaster.onFighterDied(this.actor());
+    }
+    if (this.gameState.equals(CombatGameState.FINISH)&&state.getHealth()>0&&this.character.isGrounded()&&state.actionNotEquals(CharacterAction.CELEBRATE)) {
+      state.setAction(CharacterAction.CELEBRATE);
+      this.animationPlayer.play(MeshAnimationKey.of("celebration"), MeshAnimationPlayConfig.PLAY);
+    }
+    if (state.actionNotEquals(CharacterAction.DEATH)) {
+      state.setStamina(FMath.min(config.getMaxStamina(), state.getStamina()+dt*config.getStaminaRecovery()));
+    }
+    let turnable = true;
+    let attack = false;
+    let block = false;
+    let tired = false;
+    if (state.actionEquals(CharacterAction.IDLE)) {
+      this.animationPlayer.play(MeshAnimationKey.of("idle"), MeshAnimationPlayConfig.PLAY);
+      if (!this.character.isGrounded()) {
+        state.setAction(CharacterAction.FLY);
+      }
+      else if (this.isJumpDirection(input)) {
+        this.rigidBody.applyImpulse(Vec3.ZERO, Vec3.UP.scale(config.getJumpUpImpulse()));
+        state.setAction(CharacterAction.JUMP);
+      }
+      else if (this.isCrouchDirection(input)) {
+        state.setAction(CharacterAction.CROUCH_IDLE);
+      }
+      else if (this.isRunDirection(input)) {
+        state.setAction(CharacterAction.RUN);
+      }
+      else if (input.isAttack()) {
+        attack = true;
+      }
+      else if (input.isBlock()) {
+        block = true;
+      }
+    }
+    else if (state.actionEquals(CharacterAction.CROUCH_IDLE)) {
+      this.animationPlayer.play(MeshAnimationKey.of("crouch-idle"), MeshAnimationPlayConfig.PLAY);
+      if (!this.character.isGrounded()) {
+        state.setAction(CharacterAction.FLY);
+      }
+      else if (!this.isCrouchDirection(input)) {
+        state.setAction(CharacterAction.IDLE);
+      }
+      else if (this.isRunDirection(input)) {
+        state.setAction(CharacterAction.CROUCH_WALK);
+      }
+      else if (input.isAttack()) {
+        attack = true;
+      }
+      else if (input.isBlock()) {
+        block = true;
+      }
+    }
+    else if (state.actionEquals(CharacterAction.RUN)) {
+      this.animationPlayer.play(MeshAnimationKey.of(this.isForwardDirInput(input)?"jog-forward":"jog-backward"), MeshAnimationPlayConfig.PLAY);
+      if (!this.character.isGrounded()) {
+        state.setAction(CharacterAction.FLY);
+      }
+      else if (!this.isRunDirection(input)) {
+        state.setAction(CharacterAction.IDLE);
+      }
+      else if (this.isJumpDirection(input)) {
+        this.rigidBody.applyImpulse(Vec3.ZERO, Vec3.UP.scale(config.getJumpUpImpulse()));
+        state.setAction(CharacterAction.FLY);
+      }
+      else if (this.isCrouchDirection(input)) {
+        state.setAction(CharacterAction.CROUCH_WALK);
+      }
+      else if (input.isAttack()) {
+        attack = true;
+      }
+      else if (input.isBlock()) {
+        block = true;
+      }
+      else {
+        this.rigidBody.applyForce(this.transform.getPos(), Vec3.create(FMath.signum(input.getMoveDir().x())*config.getRunForce(), 0, 0));
+      }
+    }
+    else if (state.actionEquals(CharacterAction.CROUCH_WALK)) {
+      this.animationPlayer.play(MeshAnimationKey.of(this.isForwardDirInput(input)?"crouch-forward":"crouch-backward"), MeshAnimationPlayConfig.PLAY);
+      if (!this.character.isGrounded()) {
+        state.setAction(CharacterAction.FLY);
+      }
+      else if (!this.isCrouchDirection(input)) {
+        state.setAction(CharacterAction.RUN);
+      }
+      else if (!this.isRunDirection(input)) {
+        state.setAction(CharacterAction.CROUCH_IDLE);
+      }
+      else if (this.isJumpDirection(input)) {
+        this.rigidBody.applyImpulse(Vec3.ZERO, Vec3.UP.scale(config.getJumpUpImpulse()));
+        state.setAction(CharacterAction.FLY);
+      }
+      else if (input.isAttack()) {
+        attack = true;
+      }
+      else if (input.isBlock()) {
+        block = true;
+      }
+      else {
+        this.rigidBody.applyForce(this.transform.getPos(), Vec3.create(FMath.signum(input.getMoveDir().x())*config.getCrouchWalkForce(), 0, 0));
+      }
+    }
+    else if (state.actionEquals(CharacterAction.JUMP)) {
+      this.animationPlayer.play(MeshAnimationKey.of("jump-start"), MeshAnimationPlayConfig.PLAY);
+      if (this.animationPlayer.isEnd()) {
+        state.setAction(CharacterAction.FLY);
+      }
+      else if (this.character.isGrounded()) {
+        state.setAction(-this.character.getFallVelocity().y()>config.getLandVelocity()?CharacterAction.LAND:CharacterAction.IDLE);
+        this.createLandingDust();
+      }
+      else if (input.getMoveDir().x()!=0) {
+        this.rigidBody.applyForce(this.transform.getPos(), Vec3.create(FMath.signum(input.getMoveDir().x())*config.getAirForce(), 0, 0));
+      }
+    }
+    else if (state.actionEquals(CharacterAction.FLY)) {
+      this.animationPlayer.play(MeshAnimationKey.of("jump-fly"), MeshAnimationPlayConfig.PLAY);
+      if (this.character.isGrounded()) {
+        this.audio.playRandomSound(this.character.getConfig().getSounds("sfx-land"));
+        state.setAction(-this.character.getFallVelocity().y()>config.getLandVelocity()?CharacterAction.LAND:CharacterAction.IDLE);
+        this.createLandingDust();
+      }
+      else if (input.getMoveDir().x()!=0) {
+        this.rigidBody.applyForce(this.transform.getPos(), Vec3.create(FMath.signum(input.getMoveDir().x())*config.getAirForce(), 0, 0));
+      }
+    }
+    else if (state.actionEquals(CharacterAction.LAND)) {
+      this.animationPlayer.play(MeshAnimationKey.of("jump-land"), MeshAnimationPlayConfig.PLAY);
+      if (this.animationPlayer.isEnd()) {
+        state.setAction(this.isCrouchDirection(input)?CharacterAction.CROUCH_IDLE:CharacterAction.IDLE);
+      }
+    }
+    else if (state.actionEquals(CharacterAction.ATTACK)) {
+      if (!this.character.isGrounded()) {
+        state.setAction(CharacterAction.FLY);
+      }
+      if (this.animationPlayer.isEnd()) {
+        state.setAction(this.isCrouchDirection(input)?CharacterAction.CROUCH_IDLE:CharacterAction.IDLE);
+      }
+    }
+    else if (state.actionEquals(CharacterAction.BLOCK)) {
+      this.animationPlayer.play(MeshAnimationKey.of("spell-double-idle"), MeshAnimationPlayConfig.PLAY);
+      state.reduceStamina(dt*config.getBlockStamina());
+      if (!this.character.isGrounded()) {
+        state.setAction(CharacterAction.FLY);
+      }
+      if (!input.isBlock()) {
+        state.setAction(this.isCrouchDirection(input)?CharacterAction.CROUCH_IDLE:CharacterAction.IDLE);
+      }
+    }
+    else if (state.actionEquals(CharacterAction.TIRED)) {
+      if (state.getStaminaRatio()>0.2) {
+        state.setAction(CharacterAction.IDLE);
+      }
+      turnable = false;
+    }
+    else if (state.actionEquals(CharacterAction.HIT)) {
+      if (this.animationPlayer.isEnd()) {
+        state.setAction(CharacterAction.IDLE);
+      }
+      turnable = false;
+    }
+    else if (state.actionEquals(CharacterAction.DEATH)) {
+      turnable = false;
+    }
+    else if (state.actionEquals(CharacterAction.CELEBRATE)) {
+      if (this.animationPlayer.isEnd()) {
+        state.setAction(CharacterAction.IDLE);
+      }
+      turnable = false;
+    }
+    else {
+      throw new Error("unknown state: "+state.toString());
+    }
+    if (attack) {
+      if (input.isPunch()) {
+        let jab = Randoms.nextFloat(0, 1)<0.7;
+        let ac = config.getAttack(jab?"jab":"cross");
+        if (state.getStamina()>ac.getStamina()) {
+          state.reduceStamina(ac.getStamina()).setAction(CharacterAction.ATTACK).setAttack(ac).setAttackHit(false);
+          this.animationPlayer.play(ac.getAnimationKey(), MeshAnimationPlayConfig.PLAY);
+        }
+      }
+      else if (input.isKick()) {
+        let ac = config.getAttack("kick");
+        if (state.getStamina()>ac.getStamina()) {
+          state.reduceStamina(ac.getStamina()).setAction(CharacterAction.ATTACK).setAttack(ac).setAttackHit(false);
+          this.animationPlayer.play(ac.getAnimationKey(), MeshAnimationPlayConfig.PLAY);
+        }
+      }
+      else if (input.isSpecial()) {
+        let ac = config.getAttack("special");
+        if (state.getStamina()>ac.getStamina()) {
+          state.reduceStamina(ac.getStamina()).setAction(CharacterAction.ATTACK).setAttack(ac).setAttackHit(false);
+          this.animationPlayer.play(ac.getAnimationKey(), MeshAnimationPlayConfig.PLAY);
+        }
+      }
+    }
+    if (block) {
+      if (input.isBlock()) {
+        state.setAction(CharacterAction.BLOCK);
+        this.animationPlayer.play(MeshAnimationKey.of("spell-double-idle"), MeshAnimationPlayConfig.PLAY);
+      }
+    }
+    if (state.getStamina()<=0) {
+      if (config.getStaminaTiredRecovery()>0) {
+        state.setAction(CharacterAction.TIRED);
+        this.animationPlayer.play(MeshAnimationKey.of("idle-tired"), MeshAnimationPlayConfig.PLAY);
+      }
+    }
+    if (turnable) {
+      let turnDiff = state.getTargetTurn()-state.getTurn();
+      let maxTurn = dt*config.getTurnSpeed();
+      state.setTurn(FMath.abs(turnDiff)<maxTurn?state.getTargetTurn():state.getTurn()+FMath.signum(turnDiff)*maxTurn);
+    }
+  }
+
+  isForwardDirInput(input) {
+    let targetTurn = this.character.getState().getTargetTurn();
+    if (targetTurn==FMath.PI_HALF) {
+      return input.getMoveDir().x()>0;
+    }
+    else if (targetTurn==-FMath.PI_HALF) {
+      return input.getMoveDir().x()<0;
+    }
+    else {
+      throw new Error("unknown target turn");
+    }
+  }
+
+  isRunDirection(input) {
+    return FMath.abs(input.getMoveDir().x())>=0.5;
+  }
+
+  isJumpDirection(input) {
+    return input.getMoveDir().y()>=0.9;
+  }
+
+  isCrouchDirection(input) {
+    return input.getMoveDir().y()<=-0.9;
+  }
+
+  createLandingDust() {
+    let numBloodParticles = 20;
+    let prefab = this.world().assets().get("ActorPrefab", WorldActors.LANDING_DUST_PREFAB_ID);
+    for (let i = 0; i<numBloodParticles; ++i) {
+      this.world().constructActor(CreateActorRequest.create(prefab, null, this.rigidBody.getPos(), Quaternion.ZERO_ROT));
+    }
+  }
+
+  toString() {
+  }
+
+  static create(key) {
+    let res = new Combat2BaseFighterBehavior(key);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.Combat2BaseFighterBehavior = Combat2BaseFighterBehavior;
+class Combat2CharacterAi1 {
+  config = Combat2CharacterAi1Config.create();
+  sensor;
+  transform;
+  thinkTimer = 0;
+  attackCooldown = 0;
+  crouchTimer = 0;
+  input = CombatCharacterInput.create(Vec2.ZERO, false, false, false, false);
+  constructor() {
+  }
+
+  getClass() {
+    return "Combat2CharacterAi1";
+  }
+
+  guardInvariants() {
+  }
+
+  solveInput(dt) {
+    this.thinkTimer = FMath.max(0, this.thinkTimer-dt);
+    this.attackCooldown = FMath.max(0, this.attackCooldown-dt);
+    this.crouchTimer = FMath.max(0, this.crouchTimer-dt);
+    if (this.thinkTimer>0) {
+      return this.input;
+    }
+    this.thinkTimer = this.config.getRandomReactionTime();
+    let target = this.findClosestTarget();
+    if (target==null) {
+      this.input = CombatCharacterInput.create(Vec2.ZERO, false, false, false, false);
+      return this.input;
+    }
+    let targetTransform = target.getComponent("TransformComponent");
+    let dx = targetTransform.getPos().x()-this.transform.getPos().x();
+    let absDx = FMath.abs(dx);
+    let moveX = 0;
+    if (absDx>this.config.getEngageDistance()) {
+      moveX = FMath.signum(dx);
+    }
+    else if (absDx<this.config.getRetreatDistance()) {
+      moveX = -FMath.signum(dx);
+    }
+    else if (Randoms.nextFloat(0, 1)<this.config.getIdleMoveChance()) {
+      moveX = Randoms.nextFloat(-1, 1)>=0?1:-1;
+    }
+    let moveY = 0;
+    if (this.crouchTimer>0) {
+      moveY = -1;
+    }
+    else if (Randoms.nextFloat(0, 1)<this.config.getJumpChance()) {
+      moveY = 1;
+    }
+    else if (Randoms.nextFloat(0, 1)<this.config.getCrouchChance()) {
+      moveY = -1;
+      this.crouchTimer = this.config.getRandomCrouchTime();
+    }
+    let punch = false;
+    let kick = false;
+    let special = false;
+    let block = false;
+    if (absDx<=this.config.getBlockDistance()&&Randoms.nextFloat(0, 1)<this.config.getBlockChance()) {
+      block = true;
+    }
+    if (this.attackCooldown<=0&&absDx<=this.config.getAttackDistance()&&Randoms.nextFloat(0, 1)<this.config.getAggression()) {
+      let moveRnd = Randoms.nextFloat(0, 1);
+      if (moveRnd<this.config.getSpecialChance()) {
+        special = true;
+      }
+      else if (moveRnd<this.config.getSpecialChance()+this.config.getKickChance()) {
+        kick = true;
+      }
+      else {
+        punch = true;
+      }
+      this.attackCooldown = this.config.getRandomAttackCooldown();
+    }
+    this.input = CombatCharacterInput.create(Vec2.create(moveX, moveY), punch, kick, special, block);
+    return this.input;
+  }
+
+  setDifficulty(level) {
+    this.config = this.config.withDifficulty(level);
+  }
+
+  findClosestTarget() {
+    if (this.sensor==null) {
+      return null;
+    }
+    let detectedActors = this.sensor.getDetectedActors();
+    let closest = null;
+    let minDist = Float.POSITIVE_INFINITY;
+    for (let detAct of detectedActors) {
+      let tc = detAct.getComponent("TransformComponent");
+      let dist = FMath.abs(tc.getPos().x()-this.transform.getPos().x());
+      if (dist<minDist) {
+        minDist = dist;
+        closest = detAct;
+      }
+    }
+    return closest;
+  }
+
+  toString() {
+  }
+
+  static create(actor) {
+    let res = new Combat2CharacterAi1();
+    res.transform = actor.getComponent("TransformComponent");
+    res.sensor = actor.getComponent("ActorDetectionSensor");
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.Combat2CharacterAi1 = Combat2CharacterAi1;
+class Combat2CharacterAi1Config {
+  reactionTimeInterval = Interval2.create(0.2, 0.2);
+  attackCooldownInterval = Interval2.create(0.4, 0.95);
+  aggression = 0.6;
+  blockChance = 0.3;
+  jumpChance = 0.05;
+  crouchChance = 0.08;
+  kickChance = 0.25;
+  specialChance = 0.1;
+  attackDistance = 1.5;
+  engageDistance = 2;
+  retreatDistance = 0.45;
+  blockDistance = 1.7;
+  idleMoveChance = 0.2;
+  crouchTimeInterval = Interval2.create(0.2, 0.2);
+  constructor() {
+  }
+
+  getClass() {
+    return "Combat2CharacterAi1Config";
+  }
+
+  guardInvariants() {
+  }
+
+  getReactionTimeInterval() {
+    return this.reactionTimeInterval;
+  }
+
+  getRandomReactionTime() {
+    return Randoms.nextFloat(this.reactionTimeInterval.min(), this.reactionTimeInterval.max());
+  }
+
+  getAttackCooldownInterval() {
+    return this.attackCooldownInterval;
+  }
+
+  getRandomAttackCooldown() {
+    return Randoms.nextFloat(this.attackCooldownInterval.min(), this.attackCooldownInterval.max());
+  }
+
+  getAggression() {
+    return this.aggression;
+  }
+
+  getBlockChance() {
+    return this.blockChance;
+  }
+
+  getJumpChance() {
+    return this.jumpChance;
+  }
+
+  getCrouchChance() {
+    return this.crouchChance;
+  }
+
+  getKickChance() {
+    return this.kickChance;
+  }
+
+  getSpecialChance() {
+    return this.specialChance;
+  }
+
+  getAttackDistance() {
+    return this.attackDistance;
+  }
+
+  getEngageDistance() {
+    return this.engageDistance;
+  }
+
+  getRetreatDistance() {
+    return this.retreatDistance;
+  }
+
+  getBlockDistance() {
+    return this.blockDistance;
+  }
+
+  getIdleMoveChance() {
+    return this.idleMoveChance;
+  }
+
+  getCrouchTimeInterval() {
+    return this.crouchTimeInterval;
+  }
+
+  getRandomCrouchTime() {
+    return Randoms.nextFloat(this.crouchTimeInterval.min(), this.crouchTimeInterval.max());
+  }
+
+  withDifficulty(difficulty) {
+    let res = new Combat2CharacterAi1Config();
+    let clamped = FMath.clamp(difficulty, 0, 1);
+    res.reactionTimeInterval = Interval2.create(this.lerp(0.45, 0.08, clamped), this.lerp(0.45, 0.08, clamped));
+    res.attackCooldownInterval = Interval2.create(this.lerp(1.1, 0.2, clamped), this.lerp(1.1, 0.2, clamped));
+    res.aggression = this.lerp(0.3, 0.92, clamped);
+    res.blockChance = this.lerp(0.15, 0.65, clamped);
+    res.jumpChance = this.lerp(0.02, 0.12, clamped);
+    res.crouchChance = this.lerp(0.03, 0.2, clamped);
+    res.kickChance = this.lerp(0.2, 0.35, clamped);
+    res.specialChance = this.lerp(0.05, 0.25, clamped);
+    res.attackDistance = this.lerp(1.1, 1.9, clamped);
+    res.engageDistance = this.lerp(2.8, 1.5, clamped);
+    res.retreatDistance = this.lerp(0.6, 0.3, clamped);
+    res.blockDistance = this.lerp(1.3, 2.2, clamped);
+    res.idleMoveChance = this.idleMoveChance;
+    res.crouchTimeInterval = this.crouchTimeInterval;
+    return res;
+  }
+
+  lerp(min, max, t) {
+    return min+(max-min)*t;
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
+  toString() {
+  }
+
+  static create() {
+    let res = new Combat2CharacterAi1Config();
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.Combat2CharacterAi1Config = Combat2CharacterAi1Config;
+class Combat2CharacterAi2 {
+  character;
+  config = Combat2CharacterAi2Config.create();
+  sensor;
+  attackDistance;
+  plan = Collections.emptyList();
+  stepIdx = 0;
+  stepTime = 0;
+  blockingDecisionTimeout = 0;
+  constructor() {
+  }
+
+  getClass() {
+    return "Combat2CharacterAi2";
+  }
+
+  guardInvariants() {
+  }
+
+  solveInput(dt) {
+    let target = this.findClosestTarget();
+    if (target==null) {
+      this.plan = Collections.emptyList();
+      this.stepIdx = 0;
+      this.stepTime = 0;
+      this.blockingDecisionTimeout = 0;
+      return CombatCharacterInput.create(Vec2.ZERO, false, false, false, false);
+    }
+    this.stepTime = this.stepTime+dt;
+    this.blockingDecisionTimeout = FMath.max(0, this.blockingDecisionTimeout-dt);
+    let targetBehav = target.getComponent("CharacterBehavior");
+    let targetTransform = target.getComponent("TransformComponent");
+    let targetConfig = targetBehav.getConfig();
+    let targetState = targetBehav.getState();
+    let dangerDst = targetConfig.getAttackDistance(1.1);
+    let targetPos = targetTransform.getPos();
+    let dst = targetPos.x()-this.character.getPos().x();
+    let absDst = FMath.abs(dst);
+    if (targetState.actionEquals(CharacterAction.ATTACK)&&this.blockingDecisionTimeout==0&&dangerDst.isInside(absDst)) {
+      this.blockingDecisionTimeout = this.config.getRandomBlockDecisionCooldownTime();
+      if (Randoms.nextFloat(0, 1)<this.config.getBlockChance()) {
+        this.plan = Dut.list(CharacterAiStep.create(CharacterAiAction.WAIT, this.config.getRandomBlockReactionTime(), null, 0, 0), CharacterAiStep.create(CharacterAiAction.BLOCK, this.config.getRandomBlockTime(), null, 0, 0));
+      }
+    }
+    let characterConfig = this.character.getConfig();
+    while (true) {
+      if (this.stepIdx<this.plan.size()&&this.stepTime>=this.plan.get(this.stepIdx).getMaxTime()) {
+        this.stepIdx = this.stepIdx+1;
+        this.stepTime = 0;
+      }
+      if (this.plan.isEmpty()||this.stepIdx>=this.plan.size()) {
+        this.stepIdx = 0;
+        this.stepTime = 0;
+        this.plan = Collections.emptyList();
+        let rnd = Randoms.nextFloat(0, this.config.getActionChancesSum());
+        rnd = rnd-this.config.getEngageChance();
+        if (this.plan.isEmpty()&&rnd<0) {
+          this.plan = Dut.list(CharacterAiStep.create(CharacterAiAction.RUN, this.config.getRandomThinkingTime(), this.attackDistance, 0, 0));
+        }
+        rnd = rnd-this.config.getDisengageChance();
+        if (this.plan.isEmpty()&&rnd<0) {
+          this.plan = Dut.list(CharacterAiStep.create(CharacterAiAction.RUN, this.config.getRandomThinkingTime(), Interval2.create(dangerDst.max()*3, dangerDst.max()*10), 0, 0));
+        }
+        rnd = rnd-this.config.getAttackChance();
+        if (this.plan.isEmpty()&&rnd<0) {
+          this.plan = Dut.list(CharacterAiStep.create(CharacterAiAction.RUN, this.config.getRandomThinkingTime()*2, this.attackDistance, 0, 0), CharacterAiStep.create(CharacterAiAction.ATTACK, this.config.getRandomThinkingTime(), null, 0, 0));
+        }
+        rnd = rnd-this.config.getJumpOverChance();
+        if (this.plan.isEmpty()&&rnd<0) {
+          let direction = FMath.trunc(FMath.signum(dst));
+          this.plan = Dut.list(CharacterAiStep.create(CharacterAiAction.RUN, this.config.getRandomThinkingTime()*2, characterConfig.getJumpOverDistance(), 0, 0), CharacterAiStep.create(CharacterAiAction.ENSURE_SPEED, this.config.getRandomThinkingTime()*2, null, direction, characterConfig.getJumpOverMinSpeed()), CharacterAiStep.create(CharacterAiAction.JUMP, this.config.getRandomThinkingTime()*2, null, direction, 0), CharacterAiStep.create(CharacterAiAction.FLY, this.config.getRandomThinkingTime()*2, null, direction, 0));
+        }
+        rnd = rnd-this.config.getJumpBackChance();
+        if (this.plan.isEmpty()&&rnd<0) {
+          let direction = -FMath.trunc(FMath.signum(dst));
+          this.plan = Dut.list(CharacterAiStep.create(CharacterAiAction.ENSURE_SPEED, this.config.getRandomThinkingTime()*2, null, direction, characterConfig.getJumpOverMinSpeed()), CharacterAiStep.create(CharacterAiAction.JUMP, this.config.getRandomThinkingTime()*2, null, direction, 0), CharacterAiStep.create(CharacterAiAction.FLY, this.config.getRandomThinkingTime()*2, null, direction, 0));
+        }
+        if (this.plan.isEmpty()) {
+          this.plan = Dut.list(CharacterAiStep.create(CharacterAiAction.WAIT, this.config.getRandomThinkingTime(), null, 0, 0));
+        }
+      }
+      let currentStep = this.plan.get(this.stepIdx);
+      if (currentStep.actionEquals(CharacterAiAction.WAIT)) {
+        return CombatCharacterInput.create(Vec2.ZERO, false, false, false, false);
+      }
+      else if (currentStep.actionEquals(CharacterAiAction.RUN)) {
+        let targetDst = currentStep.getDistance();
+        if (targetDst.isInside(absDst)) {
+          this.stepIdx = this.stepIdx+1;
+          this.stepTime = 0;
+        }
+        if (absDst<targetDst.min()) {
+          return CombatCharacterInput.create(Vec2.create(-FMath.signum(dst), 0), false, false, false, false);
+        }
+        else {
+          return CombatCharacterInput.create(Vec2.create(FMath.signum(dst), 0), false, false, false, false);
+        }
+      }
+      else if (currentStep.actionEquals(CharacterAiAction.ENSURE_SPEED)) {
+        let vel = this.character.getVelocity();
+        if (FMath.trunc(FMath.signum(vel.x()))==currentStep.getDirection()&&FMath.abs(vel.x())>currentStep.getSpeed()) {
+          this.stepIdx = this.stepIdx+1;
+          this.stepTime = 0;
+        }
+        return CombatCharacterInput.create(Vec2.create(currentStep.getDirection(), 0), false, false, false, false);
+      }
+      else if (currentStep.actionEquals(CharacterAiAction.JUMP)) {
+        this.stepIdx = this.stepIdx+1;
+        this.stepTime = 0;
+        return CombatCharacterInput.create(Vec2.create(currentStep.getDirection(), 1), false, false, false, false);
+      }
+      else if (currentStep.actionEquals(CharacterAiAction.FLY)) {
+        if (this.character.isGrounded()) {
+          this.stepIdx = this.stepIdx+1;
+          this.stepTime = 0;
+        }
+        return CombatCharacterInput.create(Vec2.create(currentStep.getDirection(), 0), false, false, false, false);
+      }
+      else if (currentStep.actionEquals(CharacterAiAction.ATTACK)) {
+        if (this.character.getState().actionEquals(CharacterAction.ATTACK)) {
+          this.stepIdx = this.stepIdx+1;
+          this.stepTime = 0;
+        }
+        let att = Randoms.nextInt(0, 3);
+        return CombatCharacterInput.create(Vec2.ZERO, att==0, att==1, att==2, false);
+      }
+      else if (currentStep.actionEquals(CharacterAiAction.BLOCK)) {
+        return CombatCharacterInput.create(Vec2.ZERO, false, false, false, true);
+      }
+      else {
+        throw new Error("unknown action: "+currentStep.getAction());
+      }
+    }
+  }
+
+  setDifficulty(level) {
+    this.config = this.config.withDifficulty(level);
+  }
+
+  findClosestTarget() {
+    if (this.sensor==null) {
+      return null;
+    }
+    let detectedActors = this.sensor.getDetectedActors();
+    let closest = null;
+    let minDist = Float.POSITIVE_INFINITY;
+    for (let detAct of detectedActors) {
+      let tc = detAct.getComponent("TransformComponent");
+      let dist = FMath.abs(tc.getPos().x()-this.character.getPos().x());
+      if (dist<minDist) {
+        minDist = dist;
+        closest = detAct;
+      }
+    }
+    return closest;
+  }
+
+  isBlockingPlan() {
+    for (let step of this.plan) {
+      if (step.getAction().equals(CharacterAiAction.BLOCK)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  toString() {
+  }
+
+  static create(actor) {
+    let res = new Combat2CharacterAi2();
+    res.character = actor.getComponent("CharacterBehavior");
+    res.sensor = actor.getComponent("ActorDetectionSensor");
+    res.attackDistance = res.character.getConfig().getAttackDistance(0.95);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.Combat2CharacterAi2 = Combat2CharacterAi2;
+class Combat2CharacterAi2Config {
+  thinkingTime = Interval2.create(1, 2);
+  waitChance = 0.2;
+  engageChance = 0.1;
+  disengageChance = 0.1;
+  attackChance = 0.4;
+  jumpOverChance = 0.2;
+  jumpBackChance = 0.2;
+  blockChance = 0.3;
+  blockReactionTime = Interval2.create(0.05, 0.1);
+  blockTime = Interval2.create(0.4, 1.5);
+  blockDecisionCooldownTime = Interval2.create(0.2, 0.8);
+  constructor() {
+  }
+
+  getClass() {
+    return "Combat2CharacterAi2Config";
+  }
+
+  guardInvariants() {
+  }
+
+  getRandomThinkingTime() {
+    return Randoms.nextFloat(this.thinkingTime.min(), this.thinkingTime.max());
+  }
+
+  getWaitChance() {
+    return this.waitChance;
+  }
+
+  getEngageChance() {
+    return this.engageChance;
+  }
+
+  getDisengageChance() {
+    return this.disengageChance;
+  }
+
+  getAttackChance() {
+    return this.attackChance;
+  }
+
+  getJumpOverChance() {
+    return this.jumpOverChance;
+  }
+
+  getJumpBackChance() {
+    return this.jumpBackChance;
+  }
+
+  getActionChancesSum() {
+    return this.waitChance+this.engageChance+this.disengageChance+this.attackChance+this.jumpOverChance+this.jumpBackChance;
+  }
+
+  getBlockChance() {
+    return this.blockChance;
+  }
+
+  getRandomBlockReactionTime() {
+    return Randoms.nextFloat(this.blockReactionTime.min(), this.blockReactionTime.max());
+  }
+
+  getRandomBlockTime() {
+    return Randoms.nextFloat(this.blockTime.min(), this.blockTime.max());
+  }
+
+  getRandomBlockDecisionCooldownTime() {
+    return Randoms.nextFloat(this.blockDecisionCooldownTime.min(), this.blockDecisionCooldownTime.max());
+  }
+
+  withDifficulty(difficulty) {
+    let res = new Combat2CharacterAi2Config();
+    let clamped = FMath.clamp(difficulty, 0, 1);
+    res.thinkingTime = Interval2.create(this.lerp(1.5, 0.5, clamped), this.lerp(2.5, 1.5, clamped));
+    res.waitChance = this.lerp(0.6, 0.1, clamped);
+    res.engageChance = this.lerp(0.05, 0.3, clamped);
+    res.disengageChance = this.lerp(0.2, 0.05, clamped);
+    res.attackChance = this.lerp(0.1, 0.6, clamped);
+    res.jumpOverChance = this.lerp(0.1, 0.4, clamped);
+    res.jumpBackChance = this.lerp(0.4, 0.1, clamped);
+    res.blockChance = this.lerp(0.05, 0.9, clamped);
+    return res;
+  }
+
+  lerp(min, max, t) {
+    return min+(max-min)*t;
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
+  toString() {
+  }
+
+  static create() {
+    let res = new Combat2CharacterAi2Config();
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.Combat2CharacterAi2Config = Combat2CharacterAi2Config;
+class Combat2CharacterInputBehavior extends Behavior {
+  inputType = CharacterInputType.NONE;
+  ai;
+  aiDifficulty = 0.3;
+  input = CombatCharacterInput.create(Vec2.ZERO, false, false, false, false);
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "Combat2CharacterInputBehavior";
+  }
+
+  guardInvariants() {
+  }
+
+  init() {
+    this.ai = Combat2CharacterAi2.create(this.actor());
+    this.ai.setDifficulty(this.aiDifficulty);
+  }
+
+  move(dt, inputs) {
+    if (this.inputType.equals(CharacterInputType.CONTROLLER)) {
+      this.input = CombatCharacterInput.create(inputs.getVec2("moveDir", Vec2.ZERO), inputs.getBoolean("action3", false), inputs.getBoolean("action2", false), inputs.getBoolean("action1", false), inputs.getBoolean("action4", false));
+    }
+    else if (this.inputType.equals(CharacterInputType.AI)) {
+      this.input = this.ai.solveInput(dt);
+    }
+    else if (this.inputType.equals(CharacterInputType.NONE)) {
+      this.input = CombatCharacterInput.create(Vec2.ZERO, false, false, false, false);
+    }
+    else {
+      throw new Error("unsupported input type, implement me: "+this.inputType);
+    }
+  }
+
+  setInputType(inputType) {
+    this.inputType = inputType;
+    return this;
+  }
+
+  setAiDifficulyLevel(level) {
+    this.aiDifficulty = level;
+    if (this.ai!=null) {
+      this.ai.setDifficulty(level);
+    }
+    return this;
+  }
+
+  getInput() {
+    return this.input;
+  }
+
+  toString() {
+  }
+
+  static create(key) {
+    let res = new Combat2CharacterInputBehavior(key);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.Combat2CharacterInputBehavior = Combat2CharacterInputBehavior;
+class Combat2World01 extends TyracornScreen {
+  time = 0;
+  world;
+  inputs = InputCache.create();
+  ui;
+  controller;
+  paused = false;
+  enemyDifficulty = 0.5;
+  audio;
+  constructor(enemyDifficulty) {
+    super();
+    this.enemyDifficulty = FMath.clamp(enemyDifficulty, 0, 1);
+  }
+
+  getClass() {
+    return "Combat2World01";
+  }
+
+  move(drivers, screenManager, dt) {
+    this.time = this.time+dt;
+    let gDriver = drivers.getDriver("GraphicsDriver");
+    if (this.paused&&this.ui.getNumLayers()==1) {
+      this.ui.pushLayer();
+      this.ui.addComponent(Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setRegionFnc(UiRegionFncs.full()));
+      let menuPanel = Panel.create().setRegionFnc(UiRegionFncs.center(250, 250));
+      this.ui.addComponent(menuPanel);
+      menuPanel.addComponent(Label.create().addTrait(UiComponentTrait.H1).setAlignment(TextAlignment.CENTER_TOP).setPosFnc(UiPosFncs.centerTop(10)).setText("Pause"));
+      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(50, 150, 30)).setText("Go Easy").addOnClickAction(UiEventActions.showScreen(screenManager, new Combat2World01(0))));
+      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(85, 150, 30)).setText("Go Medium").addOnClickAction(UiEventActions.showScreen(screenManager, new Combat2World01(0.5))));
+      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(120, 150, 30)).setText("Go Hard").addOnClickAction(UiEventActions.showScreen(screenManager, new Combat2World01(1))));
+      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(170, 150, 30)).setText("Resume").addOnClickAction((evtSource) => {
+  this.paused = false;
+  this.ui.popLayer();
+}));
+      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(210, 150, 30)).setText("Exit").addOnClickAction(UiEventActions.showScreen(screenManager, new MenuScreen())));
+    }
+    gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    if (!this.paused) {
+      this.controller.pushToInputs(this.inputs);
+      this.world.move(dt, this.inputs);
+    }
+    this.world.render(RenderRequest.NORMAL);
+    gDriver.clearBuffers(BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    this.ui.move(dt);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
+  }
+
+  load(drivers, screenManager, properties) {
+    let res = new ArrayList();
+    let assets = drivers.getDriver("AssetManager");
+    return Dut.list(assets.resolveAsync(Path.of("asset:packages/ui")), assets.resolveAsync(Path.of("asset:packages/music.tap")), assets.resolveAsync(Path.of("asset:packages/physical-materials.tap")), assets.resolveAsync(Path.of("asset:packages/characters/base-fighter.tap")), assets.resolveAsync(Path.of("asset:packages/characters/particles.tap")), assets.resolveAsync(Path.of("asset:packages/skybox.tap")), assets.resolveAsync(Path.of("asset:packages/worlds/medieval-village.tap")), assets.resolveAsync(Path.of("asset:packages/worlds/nature.tap")), assets.resolveAsync(Path.of("asset:default.tap")), assets.resolveAsync(Path.of("asset:prefabs.tap")), assets.resolveAsync(Path.of("asset:scenes.tap")));
+  }
+
+  init(drivers, screenManager, properties) {
+    let assets = drivers.getDriver("AssetManager");
+    Fonts.prepareScaledFonts(assets, Dut.set(10, 12, 14, 16, 18, 20, 22, 24, 26, 30));
+    this.world = RigidBodyWorld.create(drivers).setCollisionLayerMatrix(CollisionLayerMatrix.standard().plusLayer(CollisionLayer.of("BLOOD"), false, Dut.set(CollisionLayer.WORLD)).plusLayer(CollisionLayer.of("LANDING_DUST"), false, Collections.emptySet()));
+    assets.get("Scene", SceneId.of("village-1")).emptyWorld(this.world).loadToWorld(this.world, assets);
+    this.audio = AudioBehavior.create(ComponentKey.random());
+    let gameMaster = CombatGameMasterBehavior.create(ComponentKey.of("game-master"));
+    this.world.actors().get(WorldActors.WORLD).addComponent(this.audio).addComponent(gameMaster);
+    let player = this.spawnPlayer(assets);
+    let enemy = this.spawnEnemy(assets);
+    this.world.actors().get(WorldActors.CAMERA).addComponent(CameraShiftBehavior.create(ComponentKey.random()));
+    this.world.actors().get(ActorId.of("sun")).getComponent("LightComponent").setDirShadowMapStrategy(DirShadowMapStrategy.createManual(130, 130, 0, 70));
+    this.ui = StretchUi.create(PlayUis.createUiSizeFnc()).setStyler(PlayUis.createDefaultStyler());
+    this.ui.addComponent(PlayUis.createPauseButton((evt) => {
+  this.paused = true;
+}));
+    this.controller = Platformer2CharacterController.create(drivers);
+    this.ui.addComponent(this.controller);
+    this.ui.addComponent(CombatStateCharacterIndicator.create().setState(player.getComponent("CharacterBehavior").getState()).setRegionFnc((s) => {
+  let h2 = s.height()*0.02;
+  let h5 = s.height()*0.05;
+  let h30 = s.height()*0.3;
+  let w10 = s.width()*0.1;
+  let w30 = s.width()*0.3;
+  let offsetX = w10;
+  let offsetY = h2;
+  let width = FMath.min(h30, w30);
+  return Rect2.create(offsetX, offsetY, width, h5);
+}).setFlip(false));
+    this.ui.addComponent(CombatStateCharacterIndicator.create().setState(enemy.getComponent("CharacterBehavior").getState()).setRegionFnc((s) => {
+  let h2 = s.height()*0.02;
+  let h5 = s.height()*0.05;
+  let h30 = s.height()*0.3;
+  let w10 = s.width()*0.1;
+  let w30 = s.width()*0.3;
+  let offsetX = w10;
+  let offsetY = h2;
+  let width = FMath.min(h30, w30);
+  return Rect2.create(s.width()-offsetX-width, offsetY, FMath.min(h30, w30), h5);
+}).setFlip(true));
+    this.ui.addComponent(CombatGameStateComponent.create(assets, gameMaster));
+    this.ui.subscribe(drivers);
+    let dlist = InputCacheDisplayListener.create(this.inputs);
+    screenManager.addLeaveAction(UiActions.removeDisplayListener(drivers, dlist));
+    drivers.getDriver("DisplayDriver").addDisplayistener(dlist);
+  }
+
+  pause(drivers) {
+    this.paused = true;
+  }
+
+  leave(drivers) {
+    this.audio.stopAll();
+    this.ui.unsubscribe(drivers);
+    this.world.destroy(drivers);
+  }
+
+  spawnPlayer(assets) {
+    let prefab = assets.get("ActorPrefab", ActorPrefabId.of("fighter-base"));
+    let req = CreateActorRequest.create(prefab, ActorId.of("player"), Vec3.create(0, 3, 0), Quaternion.ZERO_ROT);
+    return this.world.constructActor(req).addTag(WorldActors.PLAYER_TAG).addComponent(ActorDetectionSensor.create(ComponentKey.random()).addActorTag(WorldActors.ENEMY_TAG)).addComponent(CharacterBehavior.create(ComponentKey.random())).addComponent(Combat2CharacterInputBehavior.create(ComponentKey.random()).setInputType(CharacterInputType.CONTROLLER)).addComponent(Combat2BaseFighterBehavior.create(ComponentKey.random()));
+  }
+
+  spawnEnemy(assets) {
+    let prefab = assets.get("ActorPrefab", ActorPrefabId.of("fighter-base"));
+    let req = CreateActorRequest.create(prefab, null, Vec3.create(10, 3, 0), Quaternion.ZERO_ROT);
+    return this.world.constructActor(req).addTag(WorldActors.ENEMY_TAG).addComponent(ActorDetectionSensor.create(ComponentKey.random()).addActorTag(WorldActors.PLAYER_TAG)).addComponent(CharacterBehavior.create(ComponentKey.random())).addComponent(Combat2CharacterInputBehavior.create(ComponentKey.random()).setInputType(CharacterInputType.AI).setAiDifficulyLevel(this.enemyDifficulty)).addComponent(Combat2BaseFighterBehavior.create(ComponentKey.random()));
+  }
+
+}
+classRegistry.Combat2World01 = Combat2World01;
+class CombatCharacterInput {
+  static ZERO = CombatCharacterInput.create(Vec2.ZERO, false, false, false, false);
+  moveDir;
+  punch;
+  kick;
+  special;
+  block;
+  constructor() {
+  }
+
+  getClass() {
+    return "CombatCharacterInput";
+  }
+
+  guardInvariants() {
+  }
+
+  getMoveDir() {
+    return this.moveDir;
+  }
+
+  isPunch() {
+    return this.punch;
+  }
+
+  isKick() {
+    return this.kick;
+  }
+
+  isSpecial() {
+    return this.special;
+  }
+
+  isAttack() {
+    return this.punch||this.kick||this.special;
+  }
+
+  isBlock() {
+    return this.block;
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
+  toString() {
+  }
+
+  static create(moveDir, punch, kick, special, block) {
+    let res = new CombatCharacterInput();
+    res.moveDir = moveDir;
+    res.punch = punch;
+    res.kick = kick;
+    res.special = special;
+    res.block = block;
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.CombatCharacterInput = CombatCharacterInput;
+class CombatGameMasterBehavior extends Behavior {
+  static MUSIC_IDS = Dut.list(AudioTrackId.of("alexander-ehlers-flags"), AudioTrackId.of("alexander-ehlers-waking-the-devil"));
+  audio;
+  gameState = CombatGameState.PREPARATION;
+  gameStateTime = 0;
+  plannedGameState = null;
+  gameStateRemainingTime = 0;
+  deathFighter;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "CombatGameMasterBehavior";
+  }
+
+  guardInvariants() {
+  }
+
+  init() {
+    this.audio = this.actor().getComponent("AudioBehavior");
+  }
+
+  move(dt, inputs) {
+    this.gameStateTime = this.gameStateTime+dt;
+    if (this.gameState.equals(CombatGameState.PREPARATION)) {
+      if (this.gameStateTime>1&&!this.audio.isMusicPlaying()) {
+        this.audio.fadeInAndPlayMusic(CombatGameMasterBehavior.MUSIC_IDS.get(Randoms.nextInt(0, CombatGameMasterBehavior.MUSIC_IDS.size())), 3);
+      }
+      if (this.gameStateTime>4) {
+        this.gameState = CombatGameState.COMBAT;
+        this.gameStateTime = 0;
+        this.broadcastMessage(ActorMatchers.hasTag(WorldActors.FIGHTER_TAG), ActorMessage.create(WorldActors.GAME_STATE_MESSAGE_TYPE, this.gameState));
+      }
+    }
+    else if (this.gameState.equals(CombatGameState.COMBAT)) {
+    }
+    else if (this.gameState.equals(CombatGameState.FINISH)) {
+    }
+    else {
+      throw new Error("unknown game state, implement me"+this.gameState);
+    }
+    if (this.plannedGameState!=null) {
+      this.gameStateRemainingTime = this.gameStateRemainingTime-dt;
+      if (this.gameStateRemainingTime<=0) {
+        this.gameState = this.plannedGameState;
+        this.plannedGameState = null;
+        this.gameStateTime = 0;
+        this.gameStateRemainingTime = 0;
+        this.broadcastMessage(ActorMatchers.hasTag(WorldActors.FIGHTER_TAG), ActorMessage.create(WorldActors.GAME_STATE_MESSAGE_TYPE, this.gameState));
+      }
+    }
+  }
+
+  getGameState() {
+    return this.gameState;
+  }
+
+  getGameStateTime() {
+    return this.gameStateTime;
+  }
+
+  getDeathFighter() {
+    return this.deathFighter;
+  }
+
+  onFighterDied(actor) {
+    this.deathFighter = actor;
+    this.gameStateRemainingTime = 2;
+    this.plannedGameState = CombatGameState.FINISH;
+    this.audio.fadeOutAndStopMusic(3);
+    return this;
+  }
+
+  playSound(soundId) {
+    this.audio.playSound(soundId);
+    return this;
+  }
+
+  toString() {
+  }
+
+  static create(key) {
+    let res = new CombatGameMasterBehavior(key);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.CombatGameMasterBehavior = CombatGameMasterBehavior;
+const createCombatGameState = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
+      }
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const CombatGameState = Object.freeze({
+  PREPARATION: createCombatGameState("PREPARATION"),
+  COMBAT: createCombatGameState("COMBAT"),
+  FINISH: createCombatGameState("FINISH"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
+      }
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
+class CombatGameStateComponent extends UiComponent {
+  static PLACEHOLDER_TID = TextureId.of("----");
+  static NUMBER_3_TID = TextureId.of("number-3");
+  static NUMBER_2_TID = TextureId.of("number-2");
+  static NUMBER_1_TID = TextureId.of("number-1");
+  static FIGHT_TID = TextureId.of("fight");
+  static YOU_WIN_TID = TextureId.of("you-win");
+  static YOU_LOSE_TID = TextureId.of("you-lose");
+  gameMaster;
+  textureAspects;
+  centerView;
+  containerSize = Size2.create(1, 1);
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "CombatGameStateComponent";
+  }
+
+  guardInvariants() {
+  }
+
+  move(dt) {
+    let gameState = this.gameMaster.getGameState();
+    let gameStateTime = this.gameMaster.getGameStateTime();
+    if (gameState.equals(CombatGameState.PREPARATION)) {
+      if (gameStateTime<1) {
+        this.centerView = null;
+      }
+      else {
+        if (this.centerView==null) {
+          this.centerView = ImageView.create().setTexture(CombatGameStateComponent.PLACEHOLDER_TID).setRegionFnc((s) => {
+  let h2 = s.height()*0.02;
+  let h5 = s.height()*0.05;
+  return Rect2.create(s.width()/2-h5/2, h2, h5, h5);
+});
+          this.centerView.onContainerResize(this.containerSize);
+        }
+        if (gameStateTime<2) {
+          if (!this.centerView.getTexture().equals(CombatGameStateComponent.NUMBER_3_TID)) {
+            this.centerView.setTexture(CombatGameStateComponent.NUMBER_3_TID);
+            this.gameMaster.playSound(AudioTrackId.of("number-3"));
+          }
+        }
+        else if (gameStateTime<3) {
+          if (!this.centerView.getTexture().equals(CombatGameStateComponent.NUMBER_2_TID)) {
+            this.centerView.setTexture(CombatGameStateComponent.NUMBER_2_TID);
+            this.gameMaster.playSound(AudioTrackId.of("number-2"));
+          }
+        }
+        else {
+          if (!this.centerView.getTexture().equals(CombatGameStateComponent.NUMBER_1_TID)) {
+            this.centerView.setTexture(CombatGameStateComponent.NUMBER_1_TID);
+            this.gameMaster.playSound(AudioTrackId.of("number-1"));
+          }
+        }
+        let ttt = gameStateTime-FMath.trunc(gameStateTime);
+        let max = 0.4*(1-ttt)+0.3*ttt;
+        this.centerView.setRegionFnc(this.creteCenterRegionFnc(this.centerView.getTexture(), max, max));
+      }
+    }
+    else if (gameState.equals(CombatGameState.COMBAT)) {
+      if (gameStateTime<0.5) {
+        if (this.centerView==null||!this.centerView.getTexture().equals(CombatGameStateComponent.FIGHT_TID)) {
+          this.centerView = ImageView.create().setTexture(CombatGameStateComponent.FIGHT_TID).setRegionFnc((s) => {
+  let h2 = s.height()*0.02;
+  let h5 = s.height()*0.05;
+  return Rect2.create(s.width()/2-h5/2, h2, h5, h5);
+});
+          this.centerView.onContainerResize(this.containerSize);
+          this.gameMaster.playSound(AudioTrackId.of("fight"));
+        }
+        let ttt = gameStateTime-FMath.trunc(gameStateTime);
+        let max = 0.3*(1-ttt)+0.1*ttt;
+        this.centerView.setRegionFnc(this.creteCenterRegionFnc(this.centerView.getTexture(), max, max));
+      }
+      else {
+        this.centerView = null;
+      }
+    }
+    else if (gameState.equals(CombatGameState.FINISH)) {
+      let death = this.gameMaster.getDeathFighter();
+      let tid = death.hasTag(WorldActors.PLAYER_TAG)?CombatGameStateComponent.YOU_LOSE_TID:CombatGameStateComponent.YOU_WIN_TID;
+      if (this.centerView==null) {
+        this.centerView = ImageView.create().setTexture(tid).setRegionFnc((s) => {
+  let h2 = s.height()*0.02;
+  let h5 = s.height()*0.05;
+  return Rect2.create(s.width()/2-h5/2, h2, h5, h5);
+});
+        this.centerView.onContainerResize(this.containerSize);
+        this.gameMaster.playSound(tid.equals(CombatGameStateComponent.YOU_WIN_TID)?AudioTrackId.of("you-win"):AudioTrackId.of("you-lose"));
+      }
+      let ttt = FMath.clamp(gameStateTime, 0, 1);
+      let max = 0.1*(1-ttt)+0.5*ttt;
+      this.centerView.setRegionFnc(this.creteCenterRegionFnc(this.centerView.getTexture(), max, max));
+    }
+    else {
+      this.centerView = null;
+    }
+    if (this.centerView!=null) {
+      this.centerView.move(dt);
+    }
+  }
+
+  draw(painter) {
+    if (this.centerView!=null) {
+      this.centerView.draw(painter);
+    }
+  }
+
+  onContainerResize(size) {
+    this.containerSize = size;
+    if (this.centerView!=null) {
+      this.centerView.onContainerResize(size);
+    }
+  }
+
+  creteCenterRegionFnc(textureId, maxWidthFactor, maxHeightFactor) {
+    let texAspect = this.textureAspects.get(textureId);
+    return (size) => {
+      let sizeAspect = (size.width()*maxWidthFactor)/(size.height()*maxHeightFactor);
+      if (texAspect>=sizeAspect) {
+        let w = size.width()*maxWidthFactor;
+        let h = w/texAspect;
+        return Rect2.create(size.width()/2-w/2, size.height()/2-h/2, w, h);
+      }
+      else {
+        let h = size.height()*maxHeightFactor;
+        let w = h*texAspect;
+        return Rect2.create(size.width()/2-w/2, size.height()/2-h/2, w, h);
+      }
+    };
+  }
+
+  toString() {
+  }
+
+  static create(assets, gameMaster) {
+    let res = new CombatGameStateComponent();
+    res.gameMaster = gameMaster;
+    res.centerView = null;
+    res.textureAspects = Dut.immutableMap(CombatGameStateComponent.NUMBER_3_TID, assets.get("Texture", CombatGameStateComponent.NUMBER_3_TID).getAspect(), CombatGameStateComponent.NUMBER_2_TID, assets.get("Texture", CombatGameStateComponent.NUMBER_2_TID).getAspect(), CombatGameStateComponent.NUMBER_1_TID, assets.get("Texture", CombatGameStateComponent.NUMBER_1_TID).getAspect(), CombatGameStateComponent.FIGHT_TID, assets.get("Texture", CombatGameStateComponent.FIGHT_TID).getAspect(), CombatGameStateComponent.YOU_WIN_TID, assets.get("Texture", CombatGameStateComponent.YOU_WIN_TID).getAspect(), CombatGameStateComponent.YOU_LOSE_TID, assets.get("Texture", CombatGameStateComponent.YOU_LOSE_TID).getAspect());
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.CombatGameStateComponent = CombatGameStateComponent;
+class CombatStateCharacterIndicator extends UiComponent {
+  borderColor;
+  bgColor;
+  healthBarColor;
+  staminaBarColor;
+  flip = false;
+  state;
+  regionFnc;
+  containerSize;
+  region;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "CombatStateCharacterIndicator";
+  }
+
+  guardInvariants() {
+  }
+
+  move(dt) {
+  }
+
+  draw(painter) {
+    if (this.state==null) {
+      return ;
+    }
+    let hbRect = Rect2.create(this.region.x(), this.region.y(), this.region.width(), this.region.height()*0.7);
+    let stRect = Rect2.create(this.flip?this.region.x()+this.region.width()*0.3:this.region.x(), this.region.y()+this.region.height()*0.7, this.region.width()*0.7, this.region.height()*0.3);
+    if (this.bgColor.a()>0) {
+      painter.fillRect(hbRect, this.bgColor);
+      painter.fillRect(stRect, this.bgColor);
+    }
+    if (this.flip) {
+      let healthRect = Rect2.create(this.region.x()+this.region.width()*(1-this.state.getHealthRatio()), this.region.y(), FMath.max(0, this.region.width()*this.state.getHealthRatio()), this.region.height()*0.7);
+      let staminaRect = Rect2.create(this.region.x()+this.region.width()*0.3+this.region.width()*0.7*(1-this.state.getStaminaRatio()), this.region.y()+this.region.height()*0.7, FMath.max(0, this.region.width()*0.7*this.state.getStaminaRatio()), this.region.height()*0.3);
+      painter.fillRect(healthRect, this.healthBarColor);
+      painter.fillRect(staminaRect, this.staminaBarColor);
+    }
+    else {
+      let healthRect = Rect2.create(this.region.x(), this.region.y(), FMath.max(0, this.region.width()*this.state.getHealthRatio()), this.region.height()*0.7);
+      let staminaRect = Rect2.create(this.region.x(), this.region.y()+this.region.height()*0.7, FMath.max(0, this.region.width()*0.7*this.state.getStaminaRatio()), this.region.height()*0.3);
+      painter.fillRect(healthRect, this.healthBarColor);
+      painter.fillRect(staminaRect, this.staminaBarColor);
+    }
+    if (this.borderColor.a()>0) {
+      let p1 = Vec2.create(hbRect.x(), hbRect.y());
+      let p2 = Vec2.create(hbRect.x()+hbRect.width(), hbRect.y());
+      let p3 = Vec2.create(hbRect.x()+hbRect.width(), hbRect.y()+hbRect.height());
+      let p4 = Vec2.create(hbRect.x(), hbRect.y()+hbRect.height());
+      let p5 = Vec2.create(stRect.x(), stRect.y());
+      let p6 = Vec2.create(stRect.x()+stRect.width(), stRect.y());
+      let p7 = Vec2.create(stRect.x()+stRect.width(), stRect.y()+stRect.height());
+      let p8 = Vec2.create(stRect.x(), stRect.y()+stRect.height());
+      painter.drawLine(p1, p2, this.borderColor);
+      painter.drawLine(p2, p3, this.borderColor);
+      painter.drawLine(p3, p4, this.borderColor);
+      painter.drawLine(p4, p1, this.borderColor);
+      painter.drawLine(p5, p6, this.borderColor);
+      painter.drawLine(p6, p7, this.borderColor);
+      painter.drawLine(p7, p8, this.borderColor);
+      painter.drawLine(p8, p5, this.borderColor);
+    }
+  }
+
+  onContainerResize(size) {
+    this.containerSize = size;
+    this.region = Functions.apply(this.regionFnc, size);
+  }
+
+  setBorderColor(borderColor) {
+    Guard.notNull(borderColor, "borderColor cannot be null");
+    this.borderColor = borderColor;
+    return this;
+  }
+
+  setBgColor(bgColor) {
+    Guard.notNull(bgColor, "bgColor cannot be null");
+    this.bgColor = bgColor;
+    return this;
+  }
+
+  setRegionFnc(regionFnc) {
+    Guard.notNull(regionFnc, "regionFnc cannot be null");
+    this.regionFnc = regionFnc;
+    this.onContainerResize(this.containerSize);
+    return this;
+  }
+
+  setState(state) {
+    Guard.notNull(state, "state cannot be null");
+    this.state = state;
+    return this;
+  }
+
+  setFlip(flip) {
+    this.flip = flip;
+    return this;
+  }
+
+  toString() {
+  }
+
+  static create() {
+    let res = new CombatStateCharacterIndicator();
+    res.borderColor = Rgba.create(0.8, 0.8, 0.8, 1);
+    res.bgColor = Rgba.create(0.2, 0.2, 0.2, 1);
+    res.healthBarColor = Rgba.create(0.9, 0.2, 0.2, 1);
+    res.staminaBarColor = Rgba.create(0.2, 0.2, 0.9, 1);
+    res.regionFnc = UiRegionFncs.center(100, 25);
+    res.containerSize = Size2.create(1, 1);
+    res.region = Functions.apply(res.regionFnc, res.containerSize);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.CombatStateCharacterIndicator = CombatStateCharacterIndicator;
+class HitMessage {
+  pos;
+  dir;
+  damage;
+  impulse;
+  zones;
+  constructor() {
+  }
+
+  getClass() {
+    return "HitMessage";
+  }
+
+  guardInvariants() {
+  }
+
+  getPos() {
+    return this.pos;
+  }
+
+  getDir() {
+    return this.dir;
+  }
+
+  getDamage() {
+    return this.damage;
+  }
+
+  getImpulse() {
+    return this.impulse;
+  }
+
+  getZones() {
+    return this.zones;
+  }
+
+  static create(pos, dir, damage, impulse, zones) {
+    let res = new HitMessage();
+    res.pos = pos;
+    res.dir = dir;
+    res.damage = damage;
+    res.impulse = impulse;
+    res.zones = Dut.copyImmutableSet(zones);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.HitMessage = HitMessage;
+class LandingDustBehavior extends Behavior {
+  rigidBody;
+  force;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "LandingDustBehavior";
+  }
+
+  guardInvariants() {
+  }
+
+  init() {
+    this.rigidBody = this.actor().getComponent("RigidBodyComponent");
+    this.force = Vec3.create(Randoms.nextFloat(-10, 10), Randoms.nextFloat(15, 20), Randoms.nextFloat(-10, 10)).scale(this.rigidBody.getMass());
+  }
+
+  move(dt, inputs) {
+    this.rigidBody.applyForce(this.rigidBody.getPos(), this.force);
+  }
+
+  lateMove(dt, inputs) {
+  }
+
+  setPrefabProperties(idMapping, properties) {
+  }
+
+  static create(key) {
+    let res = new LandingDustBehavior(key);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.LandingDustBehavior = LandingDustBehavior;
+class PlayerInput {
+  dt;
+  controllable;
+  moveDir;
+  punch;
+  kick;
+  special;
+  block;
+  constructor() {
+  }
+
+  getClass() {
+    return "PlayerInput";
+  }
+
+  guardInvariants() {
+  }
+
+  getDt() {
+    return this.dt;
+  }
+
+  isControllable() {
+    return this.controllable;
+  }
+
+  getMoveDir() {
+    return this.moveDir;
+  }
+
+  isPunch() {
+    return this.punch;
+  }
+
+  isKick() {
+    return this.kick;
+  }
+
+  isSpecial() {
+    return this.special;
+  }
+
+  isBlock() {
+    return this.block;
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
+  toString() {
+  }
+
+  static create(dt, controllable, moveDir, punch, kick, special, block) {
+    let res = new PlayerInput();
+    res.dt = dt;
+    res.controllable = controllable;
+    res.moveDir = moveDir;
+    res.punch = punch;
+    res.kick = kick;
+    res.special = special;
+    res.block = block;
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.PlayerInput = PlayerInput;
+class WorldActors {
+  static GAME_STATE_MESSAGE_TYPE = ActorMessageType.create("GAME_STATE");
+  static WORLD = ActorId.of("world");
+  static CAMERA = ActorId.of("camera");
+  static PLAYER = ActorId.of("player");
+  static FIGHTER_TAG = ActorTag.of("fighter");
+  static PLAYER_TAG = ActorTag.of("player");
+  static ENEMY_TAG = ActorTag.of("enemy");
+  static BLOOD_ACTOR_PREFAB_ID = ActorPrefabId.of("blood");
+  static LANDING_DUST_PREFAB_ID = ActorPrefabId.of("landing-dust");
+  constructor() {
+  }
+
+  getClass() {
+    return "WorldActors";
+  }
+
+}
+classRegistry.WorldActors = WorldActors;
 
 
 // -------------------------------------
@@ -38601,7 +45473,7 @@ async function main() {
     drivers = new DriverProvider();
     resizeCanvas();
     drivers.getDriver("GraphicsDriver").init();
-    tyracornApp = TyracornScreenApp.create(TyracornLoadingScreen.create(), new RigidBodyApp06());
+    tyracornApp = TyracornScreenApp.create(BasicLoadingScreen.simpleTap("asset:packages/loading.tap", "loading-screen-1").setRegionFnc((size) => {  if (size.width() / size.height() > 1.33) {    return Rect2.create(0, 0, size.width(), size.height());  }  else {    return Rect2.create(size.width() / 2 - size.height() * 0.665, 0, size.height() * 1.33, size.height());  }}), new MenuScreen());
 
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('mousemove', handleMouseMove);
