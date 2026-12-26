@@ -7,9 +7,9 @@ let tyracornApp;
 let drivers;
 let appLoadingFutures;  // List<Future<?>>
 let time = 0.0;
-const basePath = "/tyracorn-web-examples/basic-app-13";
-const assetsDirName = "/assets-4c40cb";
-const localStoragePrefix = "app.";
+const basePath = "/tyracorn-web-examples/snake";
+const assetsDirName = "/assets-9d4e68";
+const localStoragePrefix = "snake.";
 let mouseDown = false;
 let mouseLastDragX = 0;
 let mouseLastDragY = 0;
@@ -4606,6 +4606,124 @@ class WebglShadowBufferRef {
 }
 
 /**
+ * Bone data texture.
+ * <p>
+ * This is purely utility class, might be renamed, changed, or deleted without notice.
+ * Please do not use this class from outside.
+ * 
+ * @type WebglBoneTexture
+ */
+class WebglBoneTexture {
+
+    /**
+     * Texture identifier.
+     * 
+     * @type WebGLTexture
+     */
+    textureId;
+
+    /**
+     * Max bones (integer).
+     * 
+     * @type Number
+     */
+    maxBones;
+
+    /**
+     * Buffer for uploading the bones.
+     * 
+     * @type Float32Array
+     */
+    boneBuf;
+
+    /**
+     * Creates new instance.
+     */
+    constructor() {
+    }
+
+    /**
+     * Guards this object to be consistent.
+     */
+    guardInvariants() {
+        Guard.notNull(this.textureId, "textureId cannot be null");
+        Guard.positive(this.maxBones, "maxBones must be positive");
+        Guard.notNull(this.boneBuf, "boneBuf cannot be null");
+    }
+
+    /**
+     * Returns texture identifier.
+     *
+     * @return texture identifier
+     */
+    getTextureId() {
+        return this.textureId;
+    }
+
+    /**
+     * Uploads bone matrices of the pose into the bone data texture and binds it to the given texture unit.
+     * Each bone occupies one row of the texture, each texel is one matrix column.
+     * After this call the active texture unit is the given one.
+     *
+     * @param {Number} textureUnit texture unit (0 based, gl.TEXTURE0 is added internally)
+     * @param {ArmaturePose} pose armature pose
+     */
+    pushPoseToDriver(textureUnit, pose) {
+        const numBones = pose.getNumNodes();
+        if (numBones > this.maxBones) {
+            throw new Error("maximum number of bones has been exceeded: " + numBones + " > " + this.maxBones);
+        }
+        gl.activeTexture(gl.TEXTURE0 + textureUnit);
+        gl.bindTexture(gl.TEXTURE_2D, this.textureId);
+        if (numBones === 0) {
+            return;
+        }
+        for (let i = 0; i < numBones; ++i) {
+            const m = pose.getNode(i).getBoneTransform();
+            const o = i * 16;
+            // column major
+            this.boneBuf[o] = m.m00();
+            this.boneBuf[o + 1] = m.m10();
+            this.boneBuf[o + 2] = m.m20();
+            this.boneBuf[o + 3] = m.m30();
+            this.boneBuf[o + 4] = m.m01();
+            this.boneBuf[o + 5] = m.m11();
+            this.boneBuf[o + 6] = m.m21();
+            this.boneBuf[o + 7] = m.m31();
+            this.boneBuf[o + 8] = m.m02();
+            this.boneBuf[o + 9] = m.m12();
+            this.boneBuf[o + 10] = m.m22();
+            this.boneBuf[o + 11] = m.m32();
+            this.boneBuf[o + 12] = m.m03();
+            this.boneBuf[o + 13] = m.m13();
+            this.boneBuf[o + 14] = m.m23();
+            this.boneBuf[o + 15] = m.m33();
+        }
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, numBones, gl.RGBA, gl.FLOAT, this.boneBuf, 0);
+    }
+
+    toString() {
+        return "WebglBoneTexture";
+    }
+
+    /**
+     * Creates new instance.
+     *
+     * @param {WebGLTexture} textureId texture identifier
+     * @param {Numnber} maxBones maximum number of bones
+     * @return {WebglBoneTexture} created object
+     */
+    static create(textureId, maxBones) {
+        const res = new WebglBoneTexture();
+        res.textureId = textureId;
+        res.maxBones = maxBones;
+        res.boneBuf = new Float32Array(maxBones * 16);
+        res.guardInvariants();
+        return res;
+    }
+
+}
+/**
  * Web GL shader.
  * Assumes WebGL context 'gl' is available globally
  */
@@ -4962,49 +5080,6 @@ class WebglUtils {
         return shader;
     }
 
-    /**
-     * Uploads bone matrices of the pose into the bone data texture and binds it to the given texture unit.
-     * Each bone occupies one row of the texture, each texel is one matrix column.
-     * After this call the active texture unit is the given one.
-     *
-     * @param {WebGLTexture} boneTexture bone texture
-     * @param {Number} textureUnit texture unit (0 based, gl.TEXTURE0 is added internally)
-     * @param {ArmaturePose} pose armature pose
-     * @param {Float32Array} buf buffer for the data, must have length at least WebglGraphicsDriver.MAX_BONES * 16
-     */
-    static uploadBoneTexture(boneTexture, textureUnit, pose, buf) {
-        const numBones = pose.getNumNodes();
-        if (numBones > WebglGraphicsDriver.MAX_BONES) {
-            throw new Error("maximum number of bones has been exceeded: " + numBones + " > " + WebglGraphicsDriver.MAX_BONES);
-        }
-        gl.activeTexture(gl.TEXTURE0 + textureUnit);
-        gl.bindTexture(gl.TEXTURE_2D, boneTexture);
-        if (numBones === 0) {
-            return;
-        }
-        for (let i = 0; i < numBones; ++i) {
-            const m = pose.getNode(i).getBoneTransform();
-            const o = i * 16;
-            // column major
-            buf[o] = m.m00();
-            buf[o + 1] = m.m10();
-            buf[o + 2] = m.m20();
-            buf[o + 3] = m.m30();
-            buf[o + 4] = m.m01();
-            buf[o + 5] = m.m11();
-            buf[o + 6] = m.m21();
-            buf[o + 7] = m.m31();
-            buf[o + 8] = m.m02();
-            buf[o + 9] = m.m12();
-            buf[o + 10] = m.m22();
-            buf[o + 11] = m.m32();
-            buf[o + 12] = m.m03();
-            buf[o + 13] = m.m13();
-            buf[o + 14] = m.m23();
-            buf[o + 15] = m.m33();
-        }
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, numBones, gl.RGBA, gl.FLOAT, buf, 0);
-    }
 }
 /**
  * WebGL Color Renderer - JavaScript version of JoglColorRenderer
@@ -5211,10 +5286,12 @@ class WebglSceneRenderer {
      */
     static SHADOW_MAP_OFFSET = 5;
     /**
-     * Maximum number of shadow maps.
+     * Maximum number of shadow maps, each cascade counts as one.
+     * WebGL2 guarantees only 16 textures in the fragment shader. 5 of them are used by materials,
+     * so this number cannot be larger than 11.
      * This has to be synchronized with relevant shader program.
      */
-    static MAX_SHADOW_MAPS = 3;
+    static MAX_SHADOW_MAPS = 6;
     /**
      * Maximum number of directional lights.
      * This has to be synchronized with relevant shader program.
@@ -5234,7 +5311,7 @@ class WebglSceneRenderer {
      * Texture unit for the bone data texture.
      * This has to be synchronized with relevant shader program.
      */
-    static BONE_TEXTURE_OFFSET = 8;
+    static BONE_TEXTURE_OFFSET = 11;
 
     /**
      * Camera position.
@@ -5281,7 +5358,6 @@ class WebglSceneRenderer {
         this.shader = null;
         this.defaultTexture = null;
         this.boneTexture = null;
-        this.boneBuf = new Float32Array(WebglGraphicsDriver.MAX_BONES * 16);
         this.camera = null;
         this.rgbaBuf = [];
     }
@@ -5334,26 +5410,17 @@ class WebglSceneRenderer {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
         this.shader.setUniformInt("alphaTexture1", 4);
 
-        gl.activeTexture(gl.TEXTURE5);
-        gl.bindTexture(gl.TEXTURE_2D, this.defaultTexture.getTextureId());
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-        this.shader.setUniformInt("shadowTexture1", 5);
-
-        gl.activeTexture(gl.TEXTURE6);
-        gl.bindTexture(gl.TEXTURE_2D, this.defaultTexture.getTextureId());
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-        this.shader.setUniformInt("shadowTexture2", 6);
-
-        gl.activeTexture(gl.TEXTURE7);
-        gl.bindTexture(gl.TEXTURE_2D, this.defaultTexture.getTextureId());
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-        this.shader.setUniformInt("shadowTexture3", 7);
+        for (let i = 0; i < WebglSceneRenderer.MAX_SHADOW_MAPS; ++i) {
+            const unit = WebglSceneRenderer.SHADOW_MAP_OFFSET + i;
+            gl.activeTexture(gl.TEXTURE0 + unit);
+            gl.bindTexture(gl.TEXTURE_2D, this.defaultTexture.getTextureId());
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+            this.shader.setUniformInt("shadowTexture" + (i + 1), unit);
+        }
 
         gl.activeTexture(gl.TEXTURE0 + WebglSceneRenderer.BONE_TEXTURE_OFFSET);
-        gl.bindTexture(gl.TEXTURE_2D, this.boneTexture);
+        gl.bindTexture(gl.TEXTURE_2D, this.boneTexture.getTextureId());
         this.shader.setUniformInt("boneTexture", WebglSceneRenderer.BONE_TEXTURE_OFFSET);
     }
 
@@ -5381,6 +5448,20 @@ class WebglSceneRenderer {
         this.shader.setUniformMat44("projMat", this.camera.getProj());
         this.shader.setUniformVec3("viewPos", this.camera.getPos());
         this.shader.setUniformFloat("gamma", environment.getGamma());
+
+        // fog
+        const fog = environment.getFog();
+        if (fog === null || fog === undefined) {
+            this.shader.setUniformInt("fogType", 0);
+        } else {
+            this.shader.setUniformInt("fogType", this.fogTypeToInternal(fog.getType()));
+            this.shader.setUniformRgb("fogColor", fog.getColor());
+            this.shader.setUniformFloat("fogStart", fog.getStart());
+            this.shader.setUniformFloat("fogEnd", fog.getEnd());
+            this.shader.setUniformFloat("fogDensity", fog.getDensity());
+            this.shader.setUniformInt("fogSky", environment.isSkyboxFogMode() ? 1 : 0);
+            this.shader.setUniformFloat("fogSkyBlend", fog.getSkyBlend());
+        }
 
         // lightning
         let numDirLights = 0;
@@ -5437,12 +5518,8 @@ class WebglSceneRenderer {
                 this.shader.setUniformRgb(pref + "specular", light.getSpecular());
                 this.shader.setUniformInt(pref + "shadowMapIdx", numShadowMaps);
 
-                const smpref = "shadowMaps[" + numShadowMaps + "].";
-                this.shader.setUniformMat44(smpref + "lightMat", light.getShadowMap().getLightMat());
-                this.shader.setUniformInt(smpref + "pcfType", this.pcfTypeToInternal(light.getShadowMap().getPcfType()));
-                const tid = this.refProvider.getShadowBufferRef(light.getShadowMap().getShadowBuffer()).getTextureId();
-                gl.activeTexture(gl.TEXTURE0 + WebglSceneRenderer.SHADOW_MAP_OFFSET + numShadowMaps);
-                gl.bindTexture(gl.TEXTURE_2D, tid);
+                this.checkShadowMapLimit(numShadowMaps + 1);
+                this.bindShadowMap(light.getShadowMap(), 0, numShadowMaps);
                 ++numSpotLights;
                 ++numShadowMaps;
             } else if (light.isDirectionalShadowMap()) {
@@ -5452,15 +5529,15 @@ class WebglSceneRenderer {
                 this.shader.setUniformRgb(pref + "diffuse", light.getDiffuse());
                 this.shader.setUniformRgb(pref + "specular", light.getSpecular());
                 this.shader.setUniformInt(pref + "shadowMapIdx", numShadowMaps);
+                const numCascades = light.getShadowMap().getShadowBuffers().size();
+                this.shader.setUniformInt(pref + "numCascades", numCascades);
 
-                const smpref = "shadowMaps[" + numShadowMaps + "].";
-                this.shader.setUniformMat44(smpref + "lightMat", light.getShadowMap().getLightMat());
-                this.shader.setUniformInt(smpref + "pcfType", this.pcfTypeToInternal(light.getShadowMap().getPcfType()));
-                const tid = this.refProvider.getShadowBufferRef(light.getShadowMap().getShadowBuffer()).getTextureId();
-                gl.activeTexture(gl.TEXTURE0 + WebglSceneRenderer.SHADOW_MAP_OFFSET + numShadowMaps);
-                gl.bindTexture(gl.TEXTURE_2D, tid);
+                this.checkShadowMapLimit(numShadowMaps + numCascades);
+                for (let i = 0; i < numCascades; ++i) {
+                    this.bindShadowMap(light.getShadowMap(), i, numShadowMaps + i);
+                }
                 ++numDirLights;
-                ++numShadowMaps;
+                numShadowMaps += numCascades;
             } else {
                 throw "unsupported light type: " + light.getType();
             }
@@ -5696,7 +5773,7 @@ class WebglSceneRenderer {
             const frRef2 = m.getFrames().get(interpolation.endIdx());
             this.shader.setUniformFloat("t", interpolation.t());
             this.shader.setUniformInt("bonesEnabled", 1);
-            WebglUtils.uploadBoneTexture(this.boneTexture, WebglSceneRenderer.BONE_TEXTURE_OFFSET, pose, this.boneBuf);
+            this.boneTexture.pushPoseToDriver(WebglSceneRenderer.BONE_TEXTURE_OFFSET, pose);
             const vByteSize = frRef1.getVertexByteSize();
 
             gl.bindVertexArray(m.getVao());
@@ -5724,6 +5801,48 @@ class WebglSceneRenderer {
     }
 
     /**
+     * Checks that the number of shadow maps is within the limit.
+     *
+     * @param {Number} numShadowMaps number of shadow maps
+     */
+    checkShadowMapLimit(numShadowMaps) {
+        if (numShadowMaps > WebglSceneRenderer.MAX_SHADOW_MAPS) {
+            throw new Error("maximum number of shadow maps has been reached: " + WebglSceneRenderer.MAX_SHADOW_MAPS);
+        }
+    }
+
+    /**
+     * Binds single shadow buffer of the shadow map and sets relevant uniforms.
+     * After this call the active texture unit is the one with the shadow buffer.
+     *
+     * @param {ShadowMap} shadowMap shadow map
+     * @param {Number} cascadeIdx index of the shadow buffer within the shadow map
+     * @param {Number} idx index of the shadow map in the shader program
+     */
+    bindShadowMap(shadowMap, cascadeIdx, idx) {
+        const ref = this.refProvider.getShadowBufferRef(shadowMap.getShadowBuffers().get(cascadeIdx));
+        const pref = "shadowMaps[" + idx + "].";
+        this.shader.setUniformMat44(pref + "lightMat", shadowMap.getLightMat(cascadeIdx));
+        this.shader.setUniformInt(pref + "pcfType", this.pcfTypeToInternal(shadowMap.getPcfType()));
+        this.shader.setUniformFloat(pref + "texelBias", this.getTexelBias(shadowMap.getCameras().get(cascadeIdx), ref.getWidth()));
+        gl.activeTexture(gl.TEXTURE0 + WebglSceneRenderer.SHADOW_MAP_OFFSET + idx);
+        gl.bindTexture(gl.TEXTURE_2D, ref.getTextureId());
+    }
+
+    /**
+     * Returns size of the single shadow map texel, expressed in the shadow map depth units.
+     * Applicable only for orthographic cameras.
+     *
+     * @param {Camera} camera camera representing the light view
+     * @param {Number} width shadow map width in texels
+     * @returns {Number} texel size in the depth units
+     */
+    getTexelBias(camera, width) {
+        const texelSize = 2 / (camera.getProj().m00() * width);
+        return texelSize * Math.abs(camera.getProj().m22()) * 0.5;
+    }
+
+    /**
      * Returns normal matrix.
      * 
      * @param {Mat44} model model matrix
@@ -5735,6 +5854,26 @@ class WebglSceneRenderer {
                 model.m10(), model.m11(), model.m12(),
                 model.m20(), model.m21(), model.m22());
         return tl.inv().transpose();
+    }
+
+    /**
+     * Converts fog type to the internal representation.
+     * This has to be synchronized with relevant shader program.
+     * 
+     * @param {FogType} fogType fog type
+     * @returns {Number} internal fog type representation
+     */
+    fogTypeToInternal(fogType) {
+        switch (fogType) {
+            case FogType.LINEAR:
+                return 1;
+            case FogType.EXPONENTIAL:
+                return 2;
+            case FogType.EXPONENTIAL_SQUARED:
+                return 3;
+            default:
+                throw "unsupported fog type, implement me: " + fogType;
+        }
     }
 
     /**
@@ -5798,7 +5937,7 @@ class WebglShadowMapRenderer {
      * Texture unit for the bone data texture.
      * This has to be synchronized with relevant shader program.
      */
-    static BONE_TEXTURE_OFFSET = 8;
+    static BONE_TEXTURE_OFFSET = 11;
 
     /**
      * Asset bank.
@@ -5811,7 +5950,6 @@ class WebglShadowMapRenderer {
         this.refProvider = null;
         this.shader = null;
         this.boneTexture = null;
-        this.boneBuf = new Float32Array(WebglGraphicsDriver.MAX_BONES * 16);
     }
 
     /**
@@ -5846,22 +5984,22 @@ class WebglShadowMapRenderer {
 
         const light = environment.getLight();
         if (light.isSpotShadowMap()) {
-            const sbuf = this.refProvider.getShadowBufferRef(light.getShadowMap().getShadowBuffer());
+            const sbuf = this.refProvider.getShadowBufferRef(light.getShadowMap().getShadowBuffers().get(environment.getCascadeIdx()));
             gl.viewport(0, 0, sbuf.getWidth(), sbuf.getHeight());
 
             gl.bindFramebuffer(gl.FRAMEBUFFER, sbuf.getFbo());
             gl.clear(gl.DEPTH_BUFFER_BIT);
             this.shader.use();
-            this.shader.setUniformMat44("lightMat", light.getShadowMap().getLightMat());
+            this.shader.setUniformMat44("lightMat", light.getShadowMap().getLightMat(environment.getCascadeIdx()));
             this.shader.setUniformInt("boneTexture", WebglShadowMapRenderer.BONE_TEXTURE_OFFSET);
         } else if (light.isDirectionalShadowMap()) {
-            const sbuf = this.refProvider.getShadowBufferRef(light.getShadowMap().getShadowBuffer());
+            const sbuf = this.refProvider.getShadowBufferRef(light.getShadowMap().getShadowBuffers().get(environment.getCascadeIdx()));
             gl.viewport(0, 0, sbuf.getWidth(), sbuf.getHeight());
 
             gl.bindFramebuffer(gl.FRAMEBUFFER, sbuf.getFbo());
             gl.clear(gl.DEPTH_BUFFER_BIT);
             this.shader.use();
-            this.shader.setUniformMat44("lightMat", light.getShadowMap().getLightMat());
+            this.shader.setUniformMat44("lightMat", light.getShadowMap().getLightMat(environment.getCascadeIdx()));
             this.shader.setUniformInt("boneTexture", WebglShadowMapRenderer.BONE_TEXTURE_OFFSET);
         } else {
             throw "unsupported shadow light class: " + environment.getLight();
@@ -6022,7 +6160,7 @@ class WebglShadowMapRenderer {
             const frRef2 = m.getFrames().get(interpolation.endIdx());
             this.shader.setUniformFloat("t", interpolation.t());
             this.shader.setUniformInt("bonesEnabled", 1);
-            WebglUtils.uploadBoneTexture(this.boneTexture, WebglShadowMapRenderer.BONE_TEXTURE_OFFSET, pose, this.boneBuf);
+            this.boneTexture.pushPoseToDriver(WebglSceneRenderer.BONE_TEXTURE_OFFSET, pose);
             const vByteSize = frRef1.getVertexByteSize();
 
             gl.bindVertexArray(m.getVao());
@@ -6551,11 +6689,14 @@ class WebglUiRenderer {
 /**
  * Web GL Graphics Driver. This class manages shaders and renderes.
  * Assumes WebGL context 'gl' is available globally.
+ * 
+ * @type WebglGraphicsDriver
  */
 class WebglGraphicsDriver {
     /**
-     * Maximum number of bones which can be stored in the bone data texture.
-     * Bone texture has 4 columns (1 texel = 1 matrix column) and MAX_BONES rows.
+     * Maximum number of bones for skeletal animations (integer).
+     * 
+     * @type Number
      */
     static MAX_BONES = 256;
 
@@ -6572,6 +6713,12 @@ class WebglGraphicsDriver {
     spriteRectMesh = null;
     primitivesMesh = null;
     defaultTexture = null;
+
+    /**
+     * Texture for bone manipulation.
+     * 
+     * @type WebglBoneTexture
+     */
     boneTexture = null;
 
     constructor() {
@@ -6685,11 +6832,12 @@ class WebglGraphicsDriver {
             #define MAX_DIR_LIGHTS 3
             #define MAX_POINT_LIGHTS 6
             #define MAX_SPOT_LIGHTS 3
-            #define MAX_SHADOW_MAPS 3
+            #define MAX_SHADOW_MAPS 6
 
             struct ShadowMap {
-                mat4 lightMat;
+                highp mat4 lightMat;
                 int pcfType;
+                highp float texelBias;
             };
 
             layout (location=0) in vec3 position1;
@@ -6703,7 +6851,7 @@ class WebglGraphicsDriver {
             out vec3 varFragPos;
             out vec3 varNormal;
             out vec2 varTexCoord;
-            out vec4 varFragPosShadow[MAX_SHADOW_MAPS];
+            out highp vec4 varFragPosShadow[MAX_SHADOW_MAPS];
 
             uniform float t;
             uniform mat4 modelMat;
@@ -6765,7 +6913,12 @@ class WebglGraphicsDriver {
             #define MAX_DIR_LIGHTS 3
             #define MAX_POINT_LIGHTS 6
             #define MAX_SPOT_LIGHTS 3
-            #define MAX_SHADOW_MAPS 3
+            #define MAX_SHADOW_MAPS 6
+
+            #define FOG_NONE 0
+            #define FOG_LINEAR 1
+            #define FOG_EXPONENTIAL 2
+            #define FOG_EXPONENTIAL_SQUARED 3
 
             struct Material {
                 vec3 ambient;
@@ -6780,6 +6933,7 @@ class WebglGraphicsDriver {
                 vec3 diffuse;
                 vec3 specular;
                 int shadowMapIdx;
+                int numCascades;
             };
 
             struct PointLight {
@@ -6813,14 +6967,15 @@ class WebglGraphicsDriver {
             };    
 
             struct ShadowMap {
-                mat4 lightMat;
+                highp mat4 lightMat;
                 int pcfType;
+                highp float texelBias;
             };
 
             in vec3 varFragPos;
             in vec3 varNormal;
             in vec2 varTexCoord;
-            in vec4 varFragPosShadow[MAX_SHADOW_MAPS];
+            in highp vec4 varFragPosShadow[MAX_SHADOW_MAPS];
 
             out vec4 fragColor;
 
@@ -6843,9 +6998,12 @@ class WebglGraphicsDriver {
             uniform sampler2D specularTexture1;
             uniform sampler2D specularTexture2;
             uniform sampler2D alphaTexture1;
-            uniform sampler2D shadowTexture1;
-            uniform sampler2D shadowTexture2;
-            uniform sampler2D shadowTexture3;
+            uniform highp sampler2D shadowTexture1;
+            uniform highp sampler2D shadowTexture2;
+            uniform highp sampler2D shadowTexture3;
+            uniform highp sampler2D shadowTexture4;
+            uniform highp sampler2D shadowTexture5;
+            uniform highp sampler2D shadowTexture6;
 
             uniform int numDirLights;
             uniform DirLight dirLights[MAX_DIR_LIGHTS];
@@ -6857,6 +7015,14 @@ class WebglGraphicsDriver {
             uniform SpotLight spotLights[MAX_SPOT_LIGHTS];
 
             uniform float gamma;
+
+            uniform int fogType;
+            uniform vec3 fogColor;
+            uniform highp float fogStart;
+            uniform highp float fogEnd;
+            uniform highp float fogDensity;
+            uniform int fogSky;
+            uniform float fogSkyBlend;
 
             vec3 blendRgb(vec3 bottom, vec3 top, float alpha) {
                 return (1.0 - alpha) * bottom + alpha * top;
@@ -7000,15 +7166,37 @@ class WebglGraphicsDriver {
                 return (ambient + (1.0 - shadow) * (diffuse + specular));
             }
 
-            float shadowPcf(sampler2D sampler, vec2 center, int pcfType, float depth) {
+            float getSkyFogFactor(vec3 viewDir) {
+                // skybox is blended with the fog around the horizon, below horizon it is fully covered
+                if (fogSkyBlend <= 0.0) {
+                    return 0.0;
+                }
+                return 1.0 - smoothstep(0.0, fogSkyBlend, viewDir.y);
+            }
+
+            float getFogFactor(highp float dist) {
+                if (fogType == FOG_LINEAR) {
+                    return clamp((dist - fogStart) / (fogEnd - fogStart), 0.0, 1.0);
+                }
+                else if (fogType == FOG_EXPONENTIAL) {
+                    return 1.0 - clamp(exp(-fogDensity * max(0.0, dist - fogStart)), 0.0, 1.0);
+                }
+                else if (fogType == FOG_EXPONENTIAL_SQUARED) {
+                    highp float dd = fogDensity * max(0.0, dist - fogStart);
+                    return 1.0 - clamp(exp(-dd * dd), 0.0, 1.0);
+                }
+                return 0.0;
+            }
+
+            float shadowPcf(highp sampler2D sampler, highp vec2 center, int pcfType, highp float depth) {
                 if (pcfType == 0) {
-                    float pcfDepth = texture(sampler, center).r;
+                    highp float pcfDepth = texture(sampler, center).r;
                     float res = depth > pcfDepth  ? 1.0 : 0.0;
                     return res;
                 }
                 else if (pcfType == 1) {
-                    vec2 texelSize = 1.0 / vec2(textureSize(sampler, 0));
-                    float pcfDepth = 0.0;
+                    highp vec2 texelSize = 1.0 / vec2(textureSize(sampler, 0));
+                    highp float pcfDepth = 0.0;
                     float res = 0.0;
 
                     pcfDepth = texture(sampler, center + vec2(-1, -1) * texelSize).r;
@@ -7035,8 +7223,8 @@ class WebglGraphicsDriver {
                     return res / 16.0;
                 }
                 else if (pcfType == 2) {
-                    vec2 texelSize = 1.0 / vec2(textureSize(sampler, 0));
-                    float pcfDepth = 0.0;
+                    highp vec2 texelSize = 1.0 / vec2(textureSize(sampler, 0));
+                    highp float pcfDepth = 0.0;
                     float res = 0.0;
 
                     pcfDepth = texture(sampler, center + vec2(-2, -2) * texelSize).r;
@@ -7102,9 +7290,9 @@ class WebglGraphicsDriver {
                 }
             }
 
-            float shadowCalc(vec4 fragPosLightSpace, int shadowTexIdx, float bias) {
+            float shadowCalc(highp vec4 fragPosLightSpace, int shadowTexIdx, highp float bias) {
                 // perform perspective divide
-                vec3 projCoords = fragPosLightSpace.xyz / fragPosLightSpace.w;
+                highp vec3 projCoords = fragPosLightSpace.xyz / fragPosLightSpace.w;
                 // transform to [0,1] range
                 projCoords = projCoords * 0.5 + 0.5;
 
@@ -7119,8 +7307,33 @@ class WebglGraphicsDriver {
                 else if (shadowTexIdx == 2) {
                     shadow = shadowPcf(shadowTexture3, projCoords.xy, shadowMaps[2].pcfType, projCoords.z - bias);
                 }
+                else if (shadowTexIdx == 3) {
+                    shadow = shadowPcf(shadowTexture4, projCoords.xy, shadowMaps[3].pcfType, projCoords.z - bias);
+                }
+                else if (shadowTexIdx == 4) {
+                    shadow = shadowPcf(shadowTexture5, projCoords.xy, shadowMaps[4].pcfType, projCoords.z - bias);
+                }
+                else if (shadowTexIdx == 5) {
+                    shadow = shadowPcf(shadowTexture6, projCoords.xy, shadowMaps[5].pcfType, projCoords.z - bias);
+                }
 
                 return shadow;
+            }
+
+            float cascadeShadowCalc(int firstIdx, int numCascades, float cosTheta) {
+                // use the first (most detailed) cascade which covers the point, margin leaves enough space for PCF
+                for (int i = firstIdx; i < firstIdx + numCascades; ++i) {
+                    highp vec4 pos = varFragPosShadow[i];
+                    highp vec2 coords = pos.xy / pos.w * 0.5 + 0.5;
+                    if (all(greaterThan(coords, vec2(0.005))) && all(lessThan(coords, vec2(0.995)))) {
+                        // bias follows the texel size, so shadows are attached to the objects in all cascades
+                        float cosClamped = clamp(cosTheta, 0.1, 1.0);
+                        float tanTheta = sqrt(1.0 - cosClamped * cosClamped) / cosClamped;
+                        return shadowCalc(pos, i, shadowMaps[i].texelBias * (1.5 + 3.0 * tanTheta));
+                    }
+                }
+                // out of all cascades
+                return 0.0;
             }
 
             void main(void) {
@@ -7134,8 +7347,13 @@ class WebglGraphicsDriver {
                     int smidx = dirLights[i].shadowMapIdx;
                     if (smidx != -1) {
                         vec3 lightDir = normalize(-dirLights[i].dir);
-                        float bias = max(0.01 * (1.0 - dot(norm, lightDir)), 0.005);
-                        shadow = shadowCalc(varFragPosShadow[smidx], smidx, bias);
+                        if (dirLights[i].numCascades > 1) {
+                            shadow = cascadeShadowCalc(smidx, dirLights[i].numCascades, dot(norm, lightDir));
+                        }
+                        else {
+                            float bias = max(0.01 * (1.0 - dot(norm, lightDir)), 0.005);
+                            shadow = shadowCalc(varFragPosShadow[smidx], smidx, bias);
+                        }
                     }
                     fc += getDirLightImpact(dirLights[i], norm, viewDir, shadow);
                 }
@@ -7156,7 +7374,21 @@ class WebglGraphicsDriver {
                 if (alpha < 0.01) {
                     discard;
                 }
-                fragColor = vec4(pow(fc.rgb, vec3(1.0/gamma)), alpha);
+                vec3 color = pow(fc.rgb, vec3(1.0/gamma));
+                if (fogType != FOG_NONE) {
+                    // fog color is defined in the display space, therefore it is blended after gamma correction
+                    // distance is calculated in high precision to avoid overflow of the squared length on mobile devices
+                    highp vec3 fogDiff = viewPos - varFragPos;
+                    float fogFactor = 0.0;
+                    if (fogSky == 1) {
+                        fogFactor = getSkyFogFactor(normalize(-fogDiff));
+                    }
+                    else {
+                        fogFactor = getFogFactor(length(fogDiff));
+                    }
+                    color = mix(color, fogColor, fogFactor);
+                }
+                fragColor = vec4(color, alpha);
             }
 
         `;
@@ -7630,7 +7862,7 @@ class WebglGraphicsDriver {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         gl.bindTexture(gl.TEXTURE_2D, null);
-        return ptr;
+        return WebglBoneTexture.create(ptr, WebglGraphicsDriver.MAX_BONES);
     }
 
     /**
@@ -7745,7 +7977,7 @@ class WebglGraphicsDriver {
         this.disposeTextureFromGraphicCard(this.defaultTexture);
         this.defaultTexture = null;
         if (this.boneTexture !== null) {
-            gl.deleteTexture(this.boneTexture);
+            gl.deleteTexture(this.boneTexture.getTextureId());
             this.boneTexture = null;
         }
 
@@ -16019,9 +16251,9 @@ const ShadowMapPcfType = Object.freeze({
   }
 });
 class ShadowMap {
-  shadowBuffer;
+  shadowBuffers;
   pcfType;
-  camera;
+  cameras;
   constructor() {
   }
 
@@ -16030,13 +16262,19 @@ class ShadowMap {
   }
 
   guardInvaritants() {
-    Guard.notNull(this.shadowBuffer, "shadowBuffer cannot be null");
+    Guard.notNullCollection(this.shadowBuffers, "shadowBuffers cannot have null element");
     Guard.notNull(this.pcfType, "pcfType cannot be null");
-    Guard.notNull(this.camera, "camera cannot be null");
+    Guard.notNullCollection(this.cameras, "cameras cannot have null element");
+    Guard.beTrue(!this.shadowBuffers.isEmpty(), "shadowBuffers cannot be empty");
+    Guard.beTrue(this.shadowBuffers.size()==this.cameras.size(), "there must be exactly one camera for each shadow buffer");
   }
 
-  getShadowBuffer() {
-    return this.shadowBuffer;
+  isCascade() {
+    return this.shadowBuffers.size()>1;
+  }
+
+  getShadowBuffers() {
+    return this.shadowBuffers;
   }
 
   getPcfType() {
@@ -16045,19 +16283,20 @@ class ShadowMap {
 
   withPcfType(pcfType) {
     let res = new ShadowMap();
-    res.shadowBuffer = this.shadowBuffer;
+    res.shadowBuffers = this.shadowBuffers;
     res.pcfType = pcfType;
-    res.camera = this.camera;
+    res.cameras = this.cameras;
     res.guardInvaritants();
     return res;
   }
 
-  getCamera() {
-    return this.camera;
+  getCameras() {
+    return this.cameras;
   }
 
-  getLightMat() {
-    return this.camera.getProj().mul(this.camera.getView());
+  getLightMat(idx) {
+    let camera = this.cameras.get(idx);
+    return camera.getProj().mul(camera.getView());
   }
 
   hashCode() {
@@ -16073,36 +16312,45 @@ class ShadowMap {
 
   static create(shadowBuffer, pfcType, camera) {
     let res = new ShadowMap();
-    res.shadowBuffer = shadowBuffer;
+    res.shadowBuffers = Dut.immutableList(shadowBuffer);
     res.pcfType = pfcType;
-    res.camera = camera;
+    res.cameras = Dut.immutableList(camera);
     res.guardInvaritants();
     return res;
   }
 
   static createDirCircle(shadowBuffer, pos, dir, r, range) {
     let res = new ShadowMap();
-    res.shadowBuffer = shadowBuffer;
+    res.shadowBuffers = Dut.immutableList(shadowBuffer);
     res.pcfType = ShadowMapPcfType.GAUSS_55;
-    res.camera = Camera.ortho(r*2, r*2, 0, range).lookAt(pos, pos.add(dir), ShadowMap.perp(dir));
+    res.cameras = Dut.immutableList(Camera.ortho(r*2, r*2, 0, range).lookAt(pos, pos.add(dir), ShadowMap.perp(dir)));
     res.guardInvaritants();
     return res;
   }
 
   static createDir(shadowBuffer, pos, dir, up, w, h, near, far) {
     let res = new ShadowMap();
-    res.shadowBuffer = shadowBuffer;
+    res.shadowBuffers = Dut.immutableList(shadowBuffer);
     res.pcfType = ShadowMapPcfType.GAUSS_55;
-    res.camera = Camera.ortho(w, h, near, far).lookAt(pos, pos.add(dir), up);
+    res.cameras = Dut.immutableList(Camera.ortho(w, h, near, far).lookAt(pos, pos.add(dir), up));
+    res.guardInvaritants();
+    return res;
+  }
+
+  static createDirCascade(shadowBuffers, cameras) {
+    let res = new ShadowMap();
+    res.shadowBuffers = Dut.copyImmutableList(shadowBuffers);
+    res.pcfType = ShadowMapPcfType.GAUSS_55;
+    res.cameras = Dut.copyImmutableList(cameras);
     res.guardInvaritants();
     return res;
   }
 
   static createSpot(shadowBuffer, pos, dir, outTheta, near, range) {
     let res = new ShadowMap();
-    res.shadowBuffer = shadowBuffer;
+    res.shadowBuffers = Dut.immutableList(shadowBuffer);
     res.pcfType = ShadowMapPcfType.GAUSS_55;
-    res.camera = Camera.persp(outTheta*2, 1, near, range).lookAt(pos, pos.add(dir), ShadowMap.perp(dir));
+    res.cameras = Dut.immutableList(Camera.persp(outTheta*2, 1, near, range).lookAt(pos, pos.add(dir), ShadowMap.perp(dir)));
     res.guardInvaritants();
     return res;
   }
@@ -16127,6 +16375,168 @@ class ShadowMap {
 
 }
 classRegistry.ShadowMap = ShadowMap;
+const createFogType = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
+      }
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const FogType = Object.freeze({
+  LINEAR: createFogType("LINEAR"),
+  EXPONENTIAL: createFogType("EXPONENTIAL"),
+  EXPONENTIAL_SQUARED: createFogType("EXPONENTIAL_SQUARED"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
+      }
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
+class Fog {
+  static DEFAULT_SKY_BLEND = 0.25;
+  type;
+  color;
+  start;
+  end;
+  density;
+  skyBlend;
+  constructor(source) {
+    if (source!=null) {
+      this.type = source.type;
+      this.color = source.color;
+      this.start = source.start;
+      this.end = source.end;
+      this.density = source.density;
+      this.skyBlend = source.skyBlend;
+    }
+  }
+
+  getClass() {
+    return "Fog";
+  }
+
+  guardInvariants() {
+  }
+
+  getType() {
+    return this.type;
+  }
+
+  getColor() {
+    return this.color;
+  }
+
+  withColor(color) {
+    let res = new Fog(this);
+    res.color = color;
+    res.guardInvariants();
+    return res;
+  }
+
+  getStart() {
+    return this.start;
+  }
+
+  getEnd() {
+    return this.end;
+  }
+
+  getDensity() {
+    return this.density;
+  }
+
+  getSkyBlend() {
+    return this.skyBlend;
+  }
+
+  withSkyBlend(skyBlend) {
+    let res = new Fog(this);
+    res.skyBlend = skyBlend;
+    res.guardInvariants();
+    return res;
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
+  toString() {
+  }
+
+  static linear(color, start, end) {
+    let res = new Fog(null);
+    res.type = FogType.LINEAR;
+    res.color = color;
+    res.start = start;
+    res.end = end;
+    res.density = 0;
+    res.skyBlend = Fog.DEFAULT_SKY_BLEND;
+    res.guardInvariants();
+    return res;
+  }
+
+  static exponential(color, start, density) {
+    let res = new Fog(null);
+    res.type = FogType.EXPONENTIAL;
+    res.color = color;
+    res.start = start;
+    res.end = 0;
+    res.density = density;
+    res.skyBlend = Fog.DEFAULT_SKY_BLEND;
+    res.guardInvariants();
+    return res;
+  }
+
+  static exponentialSquared(color, start, density) {
+    let res = new Fog(null);
+    res.type = FogType.EXPONENTIAL_SQUARED;
+    res.color = color;
+    res.start = start;
+    res.end = 0;
+    res.density = density;
+    res.skyBlend = Fog.DEFAULT_SKY_BLEND;
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.Fog = Fog;
 class BufferId extends RefId {
   static TYPE = RefIdType.of("BUFFER_ID");
   static COLOR = BufferId.of("color");
@@ -16485,6 +16895,20 @@ class CameraFrustum {
 
   getCenter() {
     return Vec3.create((this.nearUpLeft.x()+this.nearUpRight.x()+this.nearDownLeft.x()+this.nearDownRight.x()+this.farUpLeft.x()+this.farUpRight.x()+this.farDownLeft.x()+this.farDownRight.x())/8, (this.nearUpLeft.y()+this.nearUpRight.y()+this.nearDownLeft.y()+this.nearDownRight.y()+this.farUpLeft.y()+this.farUpRight.y()+this.farDownLeft.y()+this.farDownRight.y())/8, (this.nearUpLeft.z()+this.nearUpRight.z()+this.nearDownLeft.z()+this.nearDownRight.z()+this.farUpLeft.z()+this.farUpRight.z()+this.farDownLeft.z()+this.farDownRight.z())/8);
+  }
+
+  slice(start, end) {
+    let res = new CameraFrustum();
+    res.nearUpLeft = this.nearUpLeft.interpolate(this.farUpLeft, start);
+    res.nearUpRight = this.nearUpRight.interpolate(this.farUpRight, start);
+    res.nearDownLeft = this.nearDownLeft.interpolate(this.farDownLeft, start);
+    res.nearDownRight = this.nearDownRight.interpolate(this.farDownRight, start);
+    res.farUpLeft = this.nearUpLeft.interpolate(this.farUpLeft, end);
+    res.farUpRight = this.nearUpRight.interpolate(this.farUpRight, end);
+    res.farDownLeft = this.nearDownLeft.interpolate(this.farDownLeft, end);
+    res.farDownRight = this.nearDownRight.interpolate(this.farDownRight, end);
+    res.guardInvariants();
+    return res;
   }
 
   hashCode() {
@@ -23580,6 +24004,54 @@ class Viewport {
 
 }
 classRegistry.Viewport = Viewport;
+const createFogMode = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
+      }
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const FogMode = Object.freeze({
+  NORMAL: createFogMode("NORMAL"),
+  SKYBOX: createFogMode("SKYBOX"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
+      }
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
 class BasicEnvironment {
   camera;
   constructor() {
@@ -23619,6 +24091,8 @@ classRegistry.BasicEnvironment = BasicEnvironment;
 class SceneEnvironment {
   camera;
   lights;
+  fogMode;
+  fog;
   gamma;
   constructor() {
   }
@@ -23638,6 +24112,22 @@ class SceneEnvironment {
     return this.lights;
   }
 
+  getFogMode() {
+    return this.fogMode;
+  }
+
+  isSkyboxFogMode() {
+    return this.fogMode.equals(FogMode.SKYBOX);
+  }
+
+  getFog() {
+    return this.fog;
+  }
+
+  hasFog() {
+    return this.fog!=null;
+  }
+
   getGamma() {
     return this.gamma;
   }
@@ -23653,67 +24143,34 @@ class SceneEnvironment {
   toString() {
   }
 
-  static create() {
-    if (arguments.length===2&&arguments[0] instanceof Camera&&arguments[1] instanceof ArrayList) {
-      return SceneEnvironment.create_2_Camera_List(arguments[0], arguments[1]);
-    }
-    else if (arguments.length===2&&arguments[0] instanceof Camera&&arguments[1] instanceof Light) {
-      return SceneEnvironment.create_2_Camera_Light(arguments[0], arguments[1]);
-    }
-    else if (arguments.length===3&&arguments[0] instanceof Camera&&arguments[1] instanceof Light&&arguments[2] instanceof Light) {
-      return SceneEnvironment.create_3_Camera_Light_Light(arguments[0], arguments[1], arguments[2]);
-    }
-    else if (arguments.length===4&&arguments[0] instanceof Camera&&arguments[1] instanceof Light&&arguments[2] instanceof Light&&arguments[3] instanceof Light) {
-      return SceneEnvironment.create_4_Camera_Light_Light_Light(arguments[0], arguments[1], arguments[2], arguments[3]);
-    }
-    else if (arguments.length===5&&arguments[0] instanceof Camera&&arguments[1] instanceof Light&&arguments[2] instanceof Light&&arguments[3] instanceof Light&&arguments[4] instanceof Light) {
-      return SceneEnvironment.create_5_Camera_Light_Light_Light_Light(arguments[0], arguments[1], arguments[2], arguments[3], arguments[4]);
-    }
-    else {
-      throw new Error("ambiguous overload");
-    }
-  }
-
-  static create_2_Camera_List(camera, lights) {
+  static create(camera, lights, fogMode, fog) {
     let res = new SceneEnvironment();
     res.camera = camera;
+    res.fogMode = fogMode;
+    res.fog = fog;
     res.lights = Dut.copyImmutableList(lights);
     res.gamma = 2.2;
     res.guardInvariants();
     return res;
   }
 
-  static create_2_Camera_Light(camera, light1) {
+  static createLight(camera, light) {
     let res = new SceneEnvironment();
     res.camera = camera;
-    res.lights = Dut.immutableList(light1);
+    res.fogMode = FogMode.NORMAL;
+    res.fog = null;
+    res.lights = Dut.immutableList(light);
     res.gamma = 2.2;
     res.guardInvariants();
     return res;
   }
 
-  static create_3_Camera_Light_Light(camera, light1, light2) {
+  static createLights(camera, lights) {
     let res = new SceneEnvironment();
     res.camera = camera;
-    res.lights = Dut.immutableList(light1, light2);
-    res.gamma = 2.2;
-    res.guardInvariants();
-    return res;
-  }
-
-  static create_4_Camera_Light_Light_Light(camera, light1, light2, light3) {
-    let res = new SceneEnvironment();
-    res.camera = camera;
-    res.lights = Dut.immutableList(light1, light2, light3);
-    res.gamma = 2.2;
-    res.guardInvariants();
-    return res;
-  }
-
-  static create_5_Camera_Light_Light_Light_Light(camera, light1, light2, light3, light4) {
-    let res = new SceneEnvironment();
-    res.camera = camera;
-    res.lights = Dut.immutableList(light1, light2, light3, light4);
+    res.fogMode = FogMode.NORMAL;
+    res.fog = null;
+    res.lights = Dut.copyImmutableList(lights);
     res.gamma = 2.2;
     res.guardInvariants();
     return res;
@@ -23723,6 +24180,7 @@ class SceneEnvironment {
 classRegistry.SceneEnvironment = SceneEnvironment;
 class ShadowMapEnvironment {
   light;
+  cascadeIdx;
   constructor() {
   }
 
@@ -23735,6 +24193,10 @@ class ShadowMapEnvironment {
 
   getLight() {
     return this.light;
+  }
+
+  getCascadeIdx() {
+    return this.cascadeIdx;
   }
 
   hashCode() {
@@ -23751,7 +24213,19 @@ class ShadowMapEnvironment {
   static create(light) {
     let res = new ShadowMapEnvironment();
     res.light = light;
+    res.cascadeIdx = 0;
     res.guardInvariants();
+    Guard.beTrue(!light.isShadow()||!light.getShadowMap().isCascade(), "light has a cascade shadow map, use createCascade method for each cascade");
+    return res;
+  }
+
+  static createCascade(light, cascadeIdx) {
+    let res = new ShadowMapEnvironment();
+    res.light = light;
+    res.cascadeIdx = cascadeIdx;
+    res.guardInvariants();
+    Guard.beTrue(light.isShadow(), "light must have a shadow map");
+    Guard.beTrue(cascadeIdx<light.getShadowMap().getShadowBuffers().size(), "cascadeIdx is out of range: %d", cascadeIdx);
     return res;
   }
 
@@ -29226,6 +29700,7 @@ const createDirShadowMapStrategyType = (description) => {
 const DirShadowMapStrategyType = Object.freeze({
   MANUAL: createDirShadowMapStrategyType("MANUAL"),
   FRUSTUM_FIT: createDirShadowMapStrategyType("FRUSTUM_FIT"),
+  CASCADE: createDirShadowMapStrategyType("CASCADE"),
 
   valueOf(description) {
     if (typeof description !== 'string') {
@@ -29301,6 +29776,17 @@ class DirShadowMapStrategy {
   static createFrustumFit() {
     let res = new DirShadowMapStrategy();
     res.type = DirShadowMapStrategyType.FRUSTUM_FIT;
+    res.width = 1;
+    res.height = 1;
+    res.near = 0;
+    res.far = 2;
+    res.guardInvariants();
+    return res;
+  }
+
+  static createCascade() {
+    let res = new DirShadowMapStrategy();
+    res.type = DirShadowMapStrategyType.CASCADE;
     res.width = 1;
     res.height = 1;
     res.near = 0;
@@ -30031,10 +30517,11 @@ class SkyboxComponent extends Component {
 }
 classRegistry.SkyboxComponent = SkyboxComponent;
 class WorldComponent extends Behavior {
+  boundary = Aabb3.create(-1000, -1000, -1000, 1000, 1000, 1000);
   gravity;
   drag = 0.5;
   angularDrag = 0.5;
-  boundary = Aabb3.create(-1000, -1000, -1000, 1000, 1000, 1000);
+  fog = null;
   action;
   outspaceMessage = ActorMessage.createPlain(ActorMessageType.OUTSPACE);
   constructor(key) {
@@ -30050,6 +30537,15 @@ class WorldComponent extends Behavior {
 
   move(dt, inputs) {
     this.world().actors().forEach(ActorId.ROOT, this.action);
+  }
+
+  getBoundary() {
+    return this.boundary;
+  }
+
+  setBoundary(boundary) {
+    this.boundary = boundary;
+    return this;
   }
 
   getGravity() {
@@ -30083,12 +30579,12 @@ class WorldComponent extends Behavior {
     return this;
   }
 
-  getBoundary() {
-    return this.boundary;
+  getFog() {
+    return this.fog;
   }
 
-  setBoundary(boundary) {
-    this.boundary = boundary;
+  setFog(fog) {
+    this.fog = fog;
     return this;
   }
 
@@ -30122,10 +30618,11 @@ class WorldComponent extends Behavior {
 
   static create(key) {
     let res = new WorldComponent(key);
+    res.boundary = Aabb3.create(-1000, -1000, -1000, 1000, 1000, 1000);
     res.gravity = Vec3.create(0, -9.81, 0);
     res.drag = 0.5;
     res.angularDrag = 0.5;
-    res.boundary = Aabb3.create(-1000, -1000, -1000, 1000, 1000, 1000);
+    res.fog = null;
     res.guardInvariants();
     res.action = res.createActorAction();
     return res;
@@ -37404,6 +37901,9 @@ class World {
 classRegistry.World = World;
 class RigidBodyWorld extends World {
   static AMBIENT_LIGHTS = Dut.immutableList(Light.directional(LightColor.AMBIENT_WHITE, Vec3.DOWN));
+  static MAX_SHADOW_MAPS = 6;
+  static NUM_CASCADES = 3;
+  static CASCADE_SPLIT_LAMBDA = 0.75;
   assetManager;
   gDriver;
   audioMixer;
@@ -37415,6 +37915,7 @@ class RigidBodyWorld extends World {
   solver;
   timeStep;
   shadowBuffersIds;
+  shadowMapSize;
   modelAabbs;
   cumDt = 0;
   constructor() {
@@ -37430,7 +37931,9 @@ class RigidBodyWorld extends World {
 
   destroy(drivers) {
     for (let id of this.shadowBuffersIds) {
-      this.assetManager.remove(id);
+      if (this.assetManager.containsKey(id)) {
+        this.assetManager.remove(id);
+      }
     }
     this.shadowBuffersIds = null;
   }
@@ -37460,29 +37963,33 @@ class RigidBodyWorld extends World {
     let cameras = this.getCameras(this.actorTree);
     let models = this.getRenderables(this.actorTree);
     let skyboxes = this.getSkyboxes(this.actorTree);
+    let fog = this.getFog(this.actorTree);
     let worldAabb = this.collisionManager.getWorldAabb();
     for (let cidx = 0; cidx<cameras.size(); ++cidx) {
       this.gDriver.clearBuffers(BufferId.DEPTH);
       let camera = cameras.get(cidx).getCamera();
       let cameraFrustum = CameraFrustum.calculate(camera);
       let skyboxCamera = cameras.get(cidx).getSkyboxCamera();
-      let lights = this.getLights(cameraFrustum, worldAabb, this.actorTree);
+      let lights = this.getLights(camera, cameraFrustum, worldAabb, this.actorTree);
       let shadowlessLights = this.getShadowlessLights(lights);
       for (let lidx = 0; lidx<lights.size(); ++lidx) {
         let light = lights.get(lidx);
         if (light.isShadow()) {
-          let rndr = this.gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.create(light));
-          for (let r of models) {
-            if (r.isCastShadows()) {
-              rndr.render(r.getModel(), r.getInterpolation(), r.getPose(), r.getGlobalMat());
+          let numCascades = light.getShadowMap().getShadowBuffers().size();
+          for (let csidx = 0; csidx<numCascades; ++csidx) {
+            let rndr = this.gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.createCascade(light, csidx));
+            for (let r of models) {
+              if (r.isCastShadows()) {
+                rndr.render(r.getModel(), r.getInterpolation(), r.getPose(), r.getGlobalMat());
+              }
             }
+            rndr.end();
           }
-          rndr.end();
         }
       }
       if (!skyboxes.isEmpty()) {
         this.gDriver.clearBuffers(BufferId.DEPTH);
-        let scn = this.gDriver.startRenderer("SceneRenderer", SceneEnvironment.create(skyboxCamera, RigidBodyWorld.AMBIENT_LIGHTS));
+        let scn = this.gDriver.startRenderer("SceneRenderer", SceneEnvironment.create(skyboxCamera, RigidBodyWorld.AMBIENT_LIGHTS, FogMode.SKYBOX, fog));
         for (let sb of skyboxes) {
           if (sb.isVisible()) {
             scn.render(sb.getModel(), Interpolation.ZERO, ArmaturePose.EMPTY, sb.getGlobalMat());
@@ -37492,14 +37999,14 @@ class RigidBodyWorld extends World {
       }
       this.gDriver.clearBuffers(BufferId.DEPTH);
       let scn = null;
-      scn = this.gDriver.startRenderer("SceneRenderer", SceneEnvironment.create(camera, lights));
+      scn = this.gDriver.startRenderer("SceneRenderer", SceneEnvironment.create(camera, lights, FogMode.NORMAL, fog));
       for (let r of models) {
         if (r.isVisible()&&r.isReceiveShadows()) {
           scn.render(r.getModel(), r.getInterpolation(), r.getPose(), r.getGlobalMat());
         }
       }
       scn.end();
-      scn = this.gDriver.startRenderer("SceneRenderer", SceneEnvironment.create(camera, shadowlessLights));
+      scn = this.gDriver.startRenderer("SceneRenderer", SceneEnvironment.create(camera, shadowlessLights, FogMode.NORMAL, fog));
       for (let r of models) {
         if (r.isVisible()&&!r.isReceiveShadows()) {
           scn.render(r.getModel(), r.getInterpolation(), r.getPose(), r.getGlobalMat());
@@ -37557,7 +38064,7 @@ class RigidBodyWorld extends World {
     return res;
   }
 
-  getLights(cameraFrustum, worldAabb, actors) {
+  getLights(camera, cameraFrustum, worldAabb, actors) {
     let sbidx = new ArrayList();
     sbidx.add(0);
     let res = new ArrayList();
@@ -37576,17 +38083,21 @@ class RigidBodyWorld extends World {
         let lookAt = tc.toGlobal(Vec3.BACKWARD);
         let dir = lookAt.subAndNormalize(pos);
         if (lcmp.isShadow()) {
-          let sb = this.shadowBuffersIds.get(sbidx.get(0));
-          sbidx.set(0, sbidx.get(0)+1);
           let str = lcmp.getDirShadowMapStrategy();
+          let numBuffers = str.getType().equals(DirShadowMapStrategyType.CASCADE)?RigidBodyWorld.NUM_CASCADES:1;
+          let sbs = this.allocateShadowBuffers(sbidx.get(0), numBuffers);
+          sbidx.set(0, sbidx.get(0)+numBuffers);
           let smap = null;
           if (str.getType().equals(DirShadowMapStrategyType.MANUAL)) {
             let up = tc.toGlobal(Vec3.UP).sub(pos);
-            smap = ShadowMap.createDir(sb, pos, dir, up, str.getWidth(), str.getHeight(), str.getNear(), str.getFar());
+            smap = ShadowMap.createDir(sbs.get(0), pos, dir, up, str.getWidth(), str.getHeight(), str.getNear(), str.getFar());
           }
           else if (str.getType().equals(DirShadowMapStrategyType.FRUSTUM_FIT)) {
             let lightCamera = this.calculateDirLightShadowMapCamera(cameraFrustum, dir, worldAabb, 1, 1, 1);
-            smap = ShadowMap.create(sb, ShadowMapPcfType.GAUSS_55, lightCamera);
+            smap = ShadowMap.create(sbs.get(0), ShadowMapPcfType.GAUSS_55, lightCamera);
+          }
+          else if (str.getType().equals(DirShadowMapStrategyType.CASCADE)) {
+            smap = ShadowMap.createDirCascade(sbs, this.calculateCascadeCameras(camera, cameraFrustum, dir, worldAabb));
           }
           else {
             throw new Error("unsupported strategy for dir light shadow map: "+str.getType().toString());
@@ -37608,6 +38119,24 @@ class RigidBodyWorld extends World {
     return res;
   }
 
+  allocateShadowBuffers(startIdx, count) {
+    Guard.beTrue(startIdx+count<=this.shadowBuffersIds.size(), "maximum number of shadow maps has been reached (each cascade counts as one): %d", this.shadowBuffersIds.size());
+    let res = new ArrayList();
+    let allocated = false;
+    for (let i = startIdx; i<startIdx+count; ++i) {
+      let id = this.shadowBuffersIds.get(i);
+      if (!this.assetManager.containsKey(id)) {
+        this.assetManager.put(id, ShadowBuffer.create(this.shadowMapSize, this.shadowMapSize));
+        allocated = true;
+      }
+      res.add(id);
+    }
+    if (allocated) {
+      this.assetManager.syncToDrivers();
+    }
+    return res;
+  }
+
   getShadowlessLights(lights) {
     let res = new ArrayList();
     for (let i = 0; i<lights.size(); ++i) {
@@ -37620,6 +38149,28 @@ class RigidBodyWorld extends World {
       }
     }
     return res;
+  }
+
+  getFog(actors) {
+    let res = new ArrayList();
+    actors.forEach(ActorId.ROOT, (actor) => {
+  if (!res.isEmpty()) {
+    return ;
+  }
+  let cmps = actor.getComponents();
+  for (let i = 0; i<cmps.size(); ++i) {
+    let cmp = cmps.get(i);
+    if (cmp instanceof WorldComponent) {
+      let wcmp = cmp;
+      let fog = wcmp.getFog();
+      if (fog!=null) {
+        res.add(fog);
+        return ;
+      }
+    }
+  }
+});
+    return res.isEmpty()?null:res.get(0);
   }
 
   getRenderables(actors) {
@@ -37681,6 +38232,48 @@ class RigidBodyWorld extends World {
     return Camera.ortho(lightRadius*2+radiusPadding, lightRadius*2+radiusPadding, 0, projMax-projMin+nearPadding+farPadding).lookAt(frustumCenter.addScaled(lightDir, projMin-nearPadding), frustumCenter, this.perp(lightDir));
   }
 
+  calculateCascadeCameras(camera, viewFrustum, lightDir, worldAabb) {
+    let near = camera.getNear();
+    let far = camera.getFar();
+    let logNear = FMath.max(near, far*0.001);
+    let res = new ArrayList();
+    let start = 0;
+    for (let i = 1; i<=RigidBodyWorld.NUM_CASCADES; ++i) {
+      let p = i/RigidBodyWorld.NUM_CASCADES;
+      let logDist = logNear*FMath.pow(far/logNear, p);
+      let uniDist = near+(far-near)*p;
+      let dist = RigidBodyWorld.CASCADE_SPLIT_LAMBDA*logDist+(1-RigidBodyWorld.CASCADE_SPLIT_LAMBDA)*uniDist;
+      let end = i==RigidBodyWorld.NUM_CASCADES?1:(dist-near)/(far-near);
+      res.add(this.calculateCascadeCamera(viewFrustum.slice(start, end), lightDir, worldAabb));
+      start = end;
+    }
+    return res;
+  }
+
+  calculateCascadeCamera(slice, lightDir, worldAabb) {
+    let center = slice.getCenter();
+    let radius = center.dist(slice.getNearUpLeft());
+    radius = FMath.max(radius, center.dist(slice.getNearUpRight()));
+    radius = FMath.max(radius, center.dist(slice.getNearDownLeft()));
+    radius = FMath.max(radius, center.dist(slice.getNearDownRight()));
+    radius = FMath.max(radius, center.dist(slice.getFarUpLeft()));
+    radius = FMath.max(radius, center.dist(slice.getFarUpRight()));
+    radius = FMath.max(radius, center.dist(slice.getFarDownLeft()));
+    radius = FMath.max(radius, center.dist(slice.getFarDownRight()));
+    radius = (FMath.floor(radius*16)+1)/16;
+    let size = radius*2.04;
+    let texelSize = size/this.shadowMapSize;
+    let up = this.perp(lightDir);
+    let side = lightDir.crossAndNormalize(up);
+    let sideDist = center.dot(side);
+    let upDist = center.dot(up);
+    center = center.addScaled(side, FMath.floor(sideDist/texelSize)*texelSize-sideDist);
+    center = center.addScaled(up, FMath.floor(upDist/texelSize)*texelSize-upDist);
+    let worldStart = this.getLineProjectFactor(center, lightDir, lightDir.x()>0?worldAabb.min().x():worldAabb.max().x(), lightDir.y()>0?worldAabb.min().y():worldAabb.max().y(), lightDir.z()>0?worldAabb.min().z():worldAabb.max().z());
+    let start = FMath.min(worldStart, -radius)-1;
+    return Camera.ortho(size, size, 0, radius+1-start).lookAt(center.addScaled(lightDir, start), center.addScaled(lightDir, start+1), up);
+  }
+
   perp(v) {
     v = v.normalize();
     let h1 = Vec3.RIGHT.cross(v);
@@ -37740,14 +38333,12 @@ class RigidBodyWorld extends World {
     res.solver = SequentialSolver.create(res.timeStep);
     res.gDriver = drivers.getDriver("GraphicsDriver");
     res.audioMixer = drivers.getDriver("AudioDriver").getMixer();
-    let shadow1 = ShadowBufferId.of("physicsWorld.shadow1");
-    let shadow2 = ShadowBufferId.of("physicsWorld.shadow2");
-    let shadow3 = ShadowBufferId.of("physicsWorld.shadow3");
-    let shadowMapSize = res.gDriver.getProfile().getMaxShadowMapSize();
-    res.assetManager.put(shadow1, ShadowBuffer.create(shadowMapSize, shadowMapSize));
-    res.assetManager.put(shadow2, ShadowBuffer.create(shadowMapSize, shadowMapSize));
-    res.assetManager.put(shadow3, ShadowBuffer.create(shadowMapSize, shadowMapSize));
-    res.shadowBuffersIds = Dut.immutableList(shadow1, shadow2, shadow3);
+    res.shadowMapSize = res.gDriver.getProfile().getMaxShadowMapSize();
+    let sbids = new ArrayList();
+    for (let i = 1; i<=RigidBodyWorld.MAX_SHADOW_MAPS; ++i) {
+      sbids.add(ShadowBufferId.of("physicsWorld.shadow"+i));
+    }
+    res.shadowBuffersIds = Dut.copyImmutableList(sbids);
     res.modelAabbs = ModelAabbs.calculateAllModelAabbs(res.assetManager);
     res.guardInvariants();
     return res;
@@ -38272,115 +38863,629 @@ classRegistry.Scene = Scene;
 // Transslates app specific code
 // -------------------------------------
 
-class CustomLabel extends UiComponent {
-  container;
-  text;
-  posFnc;
-  font;
-  alignment;
-  containerSize;
-  pos;
+class AboutScreen extends TyracornScreen {
+  ui;
+  constructor() {
+    super();
+    this.guardInvariants();
+  }
+
+  getClass() {
+    return "AboutScreen";
+  }
+
+  guardInvariants() {
+  }
+
+  move(drivers, screenManager, dt) {
+    let gDriver = drivers.getDriver("GraphicsDriver");
+    gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    gDriver.clearBuffers(BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    this.ui.move(dt);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
+  }
+
+  load(drivers, screenManager, properties) {
+    let res = new ArrayList();
+    let assets = drivers.getDriver("AssetManager");
+    res.add(assets.resolveAsync(Path.of("asset:packages/images.tap")));
+    res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
+    return res;
+  }
+
+  init(drivers, screenManager, properties) {
+    let assets = drivers.getDriver("AssetManager");
+    this.ui = StretchUi.create(UiSizeFncs.landscapePortrait(UiSizeFncs.constantHeight(500), UiSizeFncs.constantWidth(300))).setStyler(Uis.create().styler());
+    let uiTop = -140;
+    this.ui.addComponent(ImageView.create().setTexture("tyracorn").setRegionFnc(UiRegionFncs.center(-50, uiTop, 100, 100)));
+    this.ui.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.center(0, uiTop+110)).setText("Credits").setAlignment(TextAlignment.CENTER_TOP));
+    this.ui.addComponent(Label.create().setPosFnc(UiPosFncs.center(0, uiTop+160)).setText("https://quaternius.com").setAlignment(TextAlignment.CENTER_TOP));
+    this.ui.addComponent(Label.create().setPosFnc(UiPosFncs.center(0, uiTop+190)).setText("https://www.kenney.nl").setAlignment(TextAlignment.CENTER_TOP));
+    this.ui.addComponent(Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.center(-60, uiTop+230, 120, 30)).setText("Back").addOnClickAction(UiEventActions.showScreen(screenManager, new MenuScreen(null))));
+    let exitBtn = Button.create().addTrait(UiComponentTrait.CROSS).setRegionFnc(UiRegionFncs.rightTop(25, 0, 25, 25)).addOnClickAction(UiEventActions.showScreen(screenManager, new MenuScreen(null)));
+    this.ui.addComponent(exitBtn);
+    this.ui.subscribe(drivers);
+  }
+
+  leave(drivers) {
+    drivers.getDriver("AudioDriver").getMixer().stopAll();
+    this.ui.unsubscribe(drivers);
+  }
+
+}
+classRegistry.AboutScreen = AboutScreen;
+class CameraTrackBehavior extends Behavior {
+  targetId;
+  offset;
+  up;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "CameraTrackBehavior";
+  }
+
+  guardInvariants() {
+  }
+
+  lateMove(dt, inputs) {
+    let tc = this.actor().getComponent("TransformComponent");
+    let target = this.world().actors().get(this.targetId);
+    let targetTc = target.getComponent("TransformComponent");
+    tc.lookAt(targetTc.getPos().add(this.offset), targetTc.getPos(), this.up);
+  }
+
+  static create() {
+    if (arguments.length===1&&arguments[0] instanceof ComponentKey) {
+      return CameraTrackBehavior.create_1_ComponentKey(arguments[0]);
+    }
+    else if (arguments.length===4&&arguments[0] instanceof ComponentKey&&arguments[1] instanceof ActorId&&arguments[2] instanceof Vec3&&arguments[3] instanceof Vec3) {
+      return CameraTrackBehavior.create_4_ComponentKey_ActorId_Vec3_Vec3(arguments[0], arguments[1], arguments[2], arguments[3]);
+    }
+    else {
+      throw new Error("ambiguous overload");
+    }
+  }
+
+  static create_1_ComponentKey(key) {
+    let res = new CameraTrackBehavior(key);
+    res.guardInvariants();
+    return res;
+  }
+
+  static create_4_ComponentKey_ActorId_Vec3_Vec3(key, targetId, offset, up) {
+    let res = new CameraTrackBehavior(key);
+    res.targetId = targetId;
+    res.offset = offset;
+    res.up = up;
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.CameraTrackBehavior = CameraTrackBehavior;
+class CampaignScreen extends TyracornScreen {
+  settings;
+  highScoreManager;
+  ui = null;
+  constructor(settings) {
+    super();
+    this.settings = settings;
+    this.guardInvariants();
+  }
+
+  getClass() {
+    return "CampaignScreen";
+  }
+
+  guardInvariants() {
+  }
+
+  move(drivers, screenManager, dt) {
+    let gDriver = drivers.getDriver("GraphicsDriver");
+    gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
+  }
+
+  load(drivers, screenManager, properties) {
+    let res = new ArrayList();
+    let assets = drivers.getDriver("AssetManager");
+    res.add(assets.resolveAsync(Path.of("asset:packages/level-thumbs.tap")));
+    res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
+    return res;
+  }
+
+  init(drivers, screenManager, properties) {
+    if (this.highScoreManager==null) {
+      this.highScoreManager = HighScoreManager.create(drivers.getDriver("LocalDataStorage"));
+    }
+    let assets = drivers.getDriver("AssetManager");
+    Fonts.prepareScaledFonts(assets, Dut.set(20, 30, 40));
+    this.ui = StretchUi.create(UiSizeFncs.landscapePortrait(UiSizeFncs.constantHeight(500), UiSizeFncs.constantWidth(300))).setStyler(Uis.create().styler());
+    let uiTop = -140;
+    this.ui.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.center(0, uiTop)).setText("Campaign").setAlignment(TextAlignment.CENTER_TOP));
+    this.ui.addComponent(Label.create().setPosFnc(UiPosFncs.center(0, uiTop+40)).setText("Total Score: "+this.highScoreManager.getCampaignScore()).setAlignment(TextAlignment.CENTER_TOP));
+    let tabs = TabContainer.create();
+    let tabIdx = 0;
+    for (let i = 0; i<Levels.CAMPAIGN.size(); ++i) {
+      let level = Levels.CAMPAIGN.get(i);
+      let disabled = level.getRequiredScore()>this.highScoreManager.getCampaignScore();
+      if (!disabled) {
+        tabIdx = i;
+      }
+      let tab = Tab.create();
+      tab.addComponent(ImageView.create().setTexture(level.getImageId()).setRegionFnc(UiRegionFncs.center(-120, uiTop+60, 240, 180)));
+      tab.addComponent(Label.create().addTrait(UiComponentTrait.H2).setPosFnc(UiPosFncs.center(-115, uiTop+60)).setText(level.getName()).setAlignment(TextAlignment.LEFT_TOP));
+      tab.addComponent(Label.create().setPosFnc(UiPosFncs.center(-115, uiTop+90)).setText("Required Score: "+level.getRequiredScore()).setAlignment(TextAlignment.LEFT_TOP));
+      tab.addComponent(Label.create().setPosFnc(UiPosFncs.center(-115, uiTop+110)).setText("Difficulty: "+level.getDifficulty()).setAlignment(TextAlignment.LEFT_TOP));
+      tab.addComponent(Label.create().setPosFnc(UiPosFncs.center(-115, uiTop+130)).setText("High Score: "+this.highScoreManager.get(level)).setAlignment(TextAlignment.LEFT_TOP));
+      tab.addComponent(Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.center(-60, uiTop+250, 120, 30)).setText("Play").setDisabled(disabled).addOnClickAction(UiEventActions.showScreen(screenManager, new GameScreen(this.settings, this.highScoreManager, level))));
+      tabs.addTab(tab);
+    }
+    let freeRideTab = Tab.create();
+    if (this.highScoreManager.isFreeRideOpen()) {
+      tabIdx = tabIdx+1;
+    }
+    freeRideTab.addComponent(Label.create().setPosFnc(UiPosFncs.center(0, -35)).setText("Required Score: "+Levels.FREE_PLAY_REQUIRED_SCORE).setAlignment(TextAlignment.CENTER_TOP));
+    freeRideTab.addComponent(Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.center(-60, -5, 120, 30)).setText("Free Ride").setDisabled(!this.highScoreManager.isFreeRideOpen()).addOnClickAction(UiEventActions.showScreen(screenManager, new FreeRideScreen(this.settings))));
+    tabs.addTab(freeRideTab);
+    tabs.setActiveTabIdx(tabIdx);
+    this.ui.addComponent(tabs);
+    let prevPageBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.center(-110, uiTop+250, 30, 30)).setText("<").addOnClickAction(UiEventActions.previousTab(tabs));
+    this.ui.addComponent(prevPageBtn);
+    let nextPageBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.center(80, uiTop+250, 30, 30)).setText(">").addOnClickAction(UiEventActions.nextTab(tabs));
+    this.ui.addComponent(nextPageBtn);
+    let exitBtn = Button.create().addTrait(UiComponentTrait.CROSS).setRegionFnc(UiRegionFncs.rightTop(25, 0, 25, 25)).addOnClickAction(UiEventActions.showScreen(screenManager, new MenuScreen(this.settings)));
+    this.ui.addComponent(exitBtn);
+    this.ui.subscribe(drivers);
+  }
+
+  leave(drivers) {
+    this.ui.unsubscribe(drivers);
+  }
+
+}
+classRegistry.CampaignScreen = CampaignScreen;
+class CollisionLayers {
+  static WALL = CollisionLayer.of("WALL");
+  static OBJECT = CollisionLayer.of("OBJECT");
+  static SNAKE_HEAD = CollisionLayer.of("SNAKE_HEAD");
+  static SNAKE_NECK = CollisionLayer.of("SNAKE_NECK");
+  static SNAKE_BODY = CollisionLayer.of("SNAKE_BODY");
+  static SNAKE_TAIL = CollisionLayer.of("SNAKE_TAIL");
+  static FOOD = CollisionLayer.of("FOOD");
+  constructor() {
+  }
+
+  getClass() {
+    return "CollisionLayers";
+  }
+
+  static getMatrix() {
+    return CollisionLayerMatrix.empty().plusLayer(CollisionLayers.WALL, false, Collections.emptySet()).plusLayer(CollisionLayers.OBJECT, false, Collections.emptySet()).plusLayer(CollisionLayers.SNAKE_HEAD, false, Dut.set(CollisionLayers.WALL, CollisionLayers.OBJECT)).plusLayer(CollisionLayers.SNAKE_NECK, false, Collections.emptySet()).plusLayer(CollisionLayers.SNAKE_BODY, false, Dut.set(CollisionLayers.SNAKE_HEAD)).plusLayer(CollisionLayers.SNAKE_TAIL, false, Dut.set(CollisionLayers.SNAKE_HEAD)).plusLayer(CollisionLayers.FOOD, true, Dut.set(CollisionLayers.OBJECT, CollisionLayers.WALL, CollisionLayers.SNAKE_HEAD, CollisionLayers.SNAKE_NECK, CollisionLayers.SNAKE_BODY, CollisionLayers.SNAKE_TAIL));
+  }
+
+}
+classRegistry.CollisionLayers = CollisionLayers;
+class ComponentDelay extends UiComponent {
+  component;
+  delay;
+  time;
   constructor() {
     super();
   }
 
   getClass() {
-    return "CustomLabel";
+    return "ComponentDelay";
   }
 
   guardInvariants() {
   }
 
   init(container) {
-    this.container = container;
+    this.component.init(container);
   }
 
   move(dt) {
+    this.time = this.time+dt;
   }
 
   draw(painter) {
-    let color = null;
-    painter.drawText(this.text, this.pos, this.alignment, this.font, color);
+    if (this.time<this.delay) {
+      return ;
+    }
+    this.component.draw(painter);
   }
 
   onContainerResize(size) {
-    this.containerSize = size;
-    this.pos = Functions.apply(this.posFnc, size);
+    this.component.onContainerResize(size);
   }
 
-  getText() {
-    return this.text;
+  onKeyPressed(key) {
+    if (this.time<this.delay) {
+      return false;
+    }
+    return this.component.onKeyPressed(key);
   }
 
-  setText(text) {
-    Guard.notNull(text, "text cannot be null");
-    this.text = text;
-    return this;
+  onKeyReleased(key) {
+    if (this.time<this.delay) {
+      return false;
+    }
+    return this.component.onKeyReleased(key);
   }
 
-  getPosFnc() {
-    return this.posFnc;
+  onTouchStart(id, pos, size) {
+    if (this.time<this.delay) {
+      return false;
+    }
+    return this.component.onTouchStart(id, pos, size);
   }
 
-  setPosFnc(posFnc) {
-    Guard.notNull(posFnc, "posFnc cannot be null");
-    this.posFnc = posFnc;
-    this.onContainerResize(this.containerSize);
-    return this;
+  onTouchMove(id, pos, size) {
+    if (this.time<this.delay) {
+      return false;
+    }
+    return this.component.onTouchMove(id, pos, size);
   }
 
-  getFont() {
-    return this.font;
-  }
-
-  setFont(font) {
-    Guard.notNull(font, "font cannot be null");
-    this.font = font;
-    return this;
-  }
-
-  getAlignment() {
-    return this.alignment;
-  }
-
-  setAlignment(alignment) {
-    Guard.notNull(alignment, "alignment cannot be null");
-    this.alignment = alignment;
-    return this;
+  onTouchEnd(id, pos, size, cancel) {
+    if (this.time<this.delay) {
+      return false;
+    }
+    return this.component.onTouchEnd(id, pos, size, cancel);
   }
 
   toString() {
   }
 
-  static create() {
-    let res = new CustomLabel();
-    res.text = "";
-    res.alignment = TextAlignment.CENTER;
-    res.posFnc = UiPosFncs.center();
-    res.font = FontId.DEFAULT;
-    res.containerSize = Size2.create(1, 1);
-    res.pos = Functions.apply(res.posFnc, res.containerSize);
+  static create(component, delay) {
+    let res = new ComponentDelay();
+    res.component = component;
+    res.delay = delay;
     res.guardInvariants();
     return res;
   }
 
 }
-classRegistry.CustomLabel = CustomLabel;
-class BasicApp13 extends TyracornScreen {
-  time = 0;
-  ui;
-  constructor() {
-    super();
+classRegistry.ComponentDelay = ComponentDelay;
+class FoodGeneratorBehavior extends Behavior {
+  gameState = null;
+  foodPrefabs = null;
+  spawns = null;
+  constructor(key) {
+    super(key);
   }
 
   getClass() {
-    return "BasicApp13";
+    return "FoodGeneratorBehavior";
+  }
+
+  init() {
+    this.gameState = this.world().actors().get(GameScreen.GAME_STATE_ID).getComponent("GameStateBehavior");
+    this.foodPrefabs = ActorPrefabs.findAllByTag(this.world().assets(), ActorTag.of("food"));
+    this.spawns = GameActors.findAllByTag(this.world().actors(), ActorTag.of("food-spawn"));
+  }
+
+  move(dt, inputs) {
+  }
+
+  lateMove(dt, inputs) {
+    if (!this.gameState.getState().equals(GameState.PLAYING)) {
+      return ;
+    }
+    if (this.foodExists()||this.foodPrefabs.isEmpty()) {
+      return ;
+    }
+    let foodSpawn = this.spawns.get(Randoms.nextInt(0, this.spawns.size()));
+    let gen = foodSpawn.getComponentByKey("RpGeneratorComponent", ComponentKey.of("food-spawn"));
+    let pos = gen.nextPoint().withY(0.5);
+    let rot = Quaternion.rotY(Randoms.nextFloat(0, 2*FMath.PI));
+    let fp = this.foodPrefabs.get(Randoms.nextInt(0, this.foodPrefabs.size()));
+    let fact = this.world().constructActor(CreateActorRequest.create(fp, null, pos, rot));
+    let collider = fact.getComponent("ColliderComponent");
+    while (!this.world().collisions().getColliderIntersections(collider).isEmpty()) {
+      foodSpawn = this.spawns.get(Randoms.nextInt(0, this.spawns.size()));
+      gen = foodSpawn.getComponentByKey("RpGeneratorComponent", ComponentKey.of("food-spawn"));
+      pos = gen.nextPoint().withY(0.5);
+      fact.getComponent("TransformComponent").setPos(pos);
+    }
+  }
+
+  foodExists() {
+    let res = new HashSet();
+    let act = (ac) => {
+      if (ac.hasTag(ActorTag.of("food"))) {
+        res.add(true);
+      }
+    };
+    this.world().actors().forEach(ActorId.ROOT, act);
+    return !res.isEmpty();
+  }
+
+  static create(key) {
+    return new FoodGeneratorBehavior(key);
+  }
+
+}
+classRegistry.FoodGeneratorBehavior = FoodGeneratorBehavior;
+class FreeRideScreen extends TyracornScreen {
+  settings;
+  highScoreManager;
+  ui = null;
+  constructor(settings) {
+    super();
+    this.settings = settings;
+    this.guardInvariants();
+  }
+
+  getClass() {
+    return "FreeRideScreen";
+  }
+
+  guardInvariants() {
   }
 
   move(drivers, screenManager, dt) {
-    this.time = this.time+dt;
     let gDriver = drivers.getDriver("GraphicsDriver");
     gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
+  }
+
+  load(drivers, screenManager, properties) {
+    let res = new ArrayList();
+    let assets = drivers.getDriver("AssetManager");
+    res.add(assets.resolveAsync(Path.of("asset:packages/level-thumbs.tap")));
+    res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
+    return res;
+  }
+
+  init(drivers, screenManager, properties) {
+    if (this.highScoreManager==null) {
+      this.highScoreManager = HighScoreManager.create(drivers.getDriver("LocalDataStorage"));
+    }
+    let assets = drivers.getDriver("AssetManager");
+    Fonts.prepareScaledFonts(assets, Dut.set(20, 30, 40));
+    this.ui = StretchUi.create(UiSizeFncs.landscapePortrait(UiSizeFncs.constantHeight(500), UiSizeFncs.constantWidth(300))).setStyler(Uis.create().styler());
+    let uiTop = -140;
+    const levelIdx = new AtomicInteger(0);
+    const difficulty = new AtomicInteger(1);
+    this.ui.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.center(0, uiTop)).setText("Free Ride").setAlignment(TextAlignment.CENTER_TOP));
+    let levelImg = ImageView.create().setTexture(this.getLevel(levelIdx, difficulty).getImageId()).setRegionFnc(UiRegionFncs.center(-100, uiTop+45, 200, 130));
+    this.ui.addComponent(levelImg);
+    const highScoreLabel = Label.create().setPosFnc(UiPosFncs.center(0, uiTop+45)).setText("High Score: "+this.highScoreManager.get(this.getLevel(levelIdx, difficulty))).setAlignment(TextAlignment.CENTER_TOP);
+    this.ui.addComponent(highScoreLabel);
+    const levelNameLabel = Label.create().addTrait(UiComponentTrait.H2).setPosFnc(UiPosFncs.center(0, uiTop+195)).setText(this.getLevel(levelIdx, difficulty).getName()).setAlignment(TextAlignment.CENTER);
+    this.ui.addComponent(levelNameLabel);
+    let prevLevelAct = (evtSource) => {
+      if (levelIdx.addAndGet(-1)<0) {
+        levelIdx.set(Levels.FREE_PLAY.size()-1);
+      }
+      levelImg.setTexture(this.getLevel(levelIdx, difficulty).getImageId());
+      highScoreLabel.setText("High Score: "+this.highScoreManager.get(this.getLevel(levelIdx, difficulty)));
+      levelNameLabel.setText(this.getLevel(levelIdx, difficulty).getName());
+    };
+    let prevLevelBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.center(-110, uiTop+180, 30, 30)).setText("<").addOnClickAction(prevLevelAct);
+    this.ui.addComponent(prevLevelBtn);
+    let nextLevelAct = (evtSource) => {
+      if (levelIdx.addAndGet(1)>=Levels.FREE_PLAY.size()) {
+        levelIdx.set(0);
+      }
+      levelImg.setTexture(this.getLevel(levelIdx, difficulty).getImageId());
+      highScoreLabel.setText("High Score: "+this.highScoreManager.get(this.getLevel(levelIdx, difficulty)));
+      levelNameLabel.setText(this.getLevel(levelIdx, difficulty).getName());
+    };
+    let nextLevelBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.center(80, uiTop+180, 30, 30)).setText(">").addOnClickAction(nextLevelAct);
+    this.ui.addComponent(nextLevelBtn);
+    const difficultyLabel = Label.create().setPosFnc(UiPosFncs.center(0, uiTop+235)).setText("Dificulty: "+difficulty.get()).setAlignment(TextAlignment.CENTER);
+    this.ui.addComponent(difficultyLabel);
+    let prevDiffAct = (evtSource) => {
+      if (difficulty.addAndGet(-1)<1) {
+        difficulty.set(5);
+      }
+      highScoreLabel.setText("High Score: "+this.highScoreManager.get(this.getLevel(levelIdx, difficulty)));
+      difficultyLabel.setText("Dificulty: "+difficulty.get());
+    };
+    let prevDifficultyBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.center(-110, uiTop+220, 30, 30)).setText("<").addOnClickAction(prevDiffAct);
+    this.ui.addComponent(prevDifficultyBtn);
+    let nextDiffAct = (evtSource) => {
+      if (difficulty.addAndGet(1)>5) {
+        difficulty.set(1);
+      }
+      highScoreLabel.setText("High Score: "+this.highScoreManager.get(this.getLevel(levelIdx, difficulty)));
+      difficultyLabel.setText("Dificulty: "+difficulty.get());
+    };
+    let nextDifficultyBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.center(80, uiTop+220, 30, 30)).setText(">").addOnClickAction(nextDiffAct);
+    this.ui.addComponent(nextDifficultyBtn);
+    let playAct = (evtSource) => {
+      screenManager.showScreen(new GameScreen(this.settings, this.highScoreManager, this.getLevel(levelIdx, difficulty)));
+    };
+    let platyBtn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.center(-60, uiTop+260, 120, 30)).setText("Play").addOnClickAction(playAct);
+    this.ui.addComponent(platyBtn);
+    let exitBtn = Button.create().addTrait(UiComponentTrait.CROSS).setRegionFnc(UiRegionFncs.rightTop(25, 0, 25, 25)).addOnClickAction(UiEventActions.showScreen(screenManager, new MenuScreen(this.settings)));
+    this.ui.addComponent(exitBtn);
+    this.ui.subscribe(drivers);
+  }
+
+  leave(drivers) {
+    this.ui.unsubscribe(drivers);
+  }
+
+  getLevel(idx, difficulty) {
+    return Levels.FREE_PLAY.get(idx.get()).withDifficulty(difficulty.get());
+  }
+
+}
+classRegistry.FreeRideScreen = FreeRideScreen;
+class GameActors {
+  constructor() {
+  }
+
+  getClass() {
+    return "GameActors";
+  }
+
+  static findAllByTag(actors, tag) {
+    const res = new ArrayList();
+    let act = (actor) => {
+      if (actor.hasTag(tag)) {
+        res.add(actor);
+      }
+    };
+    actors.forEach(ActorId.ROOT, act);
+    return res;
+  }
+
+  static findByUniqueName(actors, name) {
+    let res = GameActors.findByUniqueNameNonStrict(actors, ActorId.ROOT, name);
+    if (res==null) {
+      throw new Error("actor with the given name doesn't exists: "+name);
+    }
+    return res;
+  }
+
+  static findByNameUniqueNonStrict(actors, name) {
+    return GameActors.findByUniqueNameNonStrict(actors, ActorId.ROOT, name);
+  }
+
+  static findByUniqueNameNonStrict(actors, root, name) {
+    let res = null;
+    let self = actors.get(root);
+    if (self.getName().equals(name)) {
+      res = self;
+    }
+    for (let ch of actors.children(root)) {
+      let chres = GameActors.findByUniqueNameNonStrict(actors, ch.getId(), name);
+      if (chres!=null) {
+        if (res!=null) {
+          throw new Error("actor name is ambiguous: "+name);
+        }
+        res = chres;
+      }
+    }
+    return res;
+  }
+
+}
+classRegistry.GameActors = GameActors;
+const createGameMode = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
+      }
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const GameMode = Object.freeze({
+  CAMPAIGN: createGameMode("CAMPAIGN"),
+  FREE_PLAY: createGameMode("FREE_PLAY"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
+      }
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
+class GameScreen extends TyracornScreen {
+  static SNAKE_HEAD_ID = ActorId.of("snake-head");
+  static SNAKE_NECK_1_ID = ActorId.of("snake-neck-1");
+  static SNAKE_NECK_2_ID = ActorId.of("snake-neck-2");
+  static SNAKE_TAIL_ID = ActorId.of("snake-tail");
+  static GAME_STATE_ID = ActorId.of("game-state");
+  settings;
+  highScoreManager;
+  level;
+  world;
+  inputs = InputCache.create();
+  ui;
+  joystick;
+  gameState;
+  mainSprite;
+  scoreLabel;
+  paused = false;
+  constructor(settings, highScoreManager, level) {
+    super();
+    this.settings = settings;
+    this.highScoreManager = highScoreManager;
+    this.level = level;
+    this.guardInvariants();
+  }
+
+  getClass() {
+    return "GameScreen";
+  }
+
+  guardInvariants() {
+  }
+
+  move(drivers, screenManager, dt) {
+    let gDriver = drivers.getDriver("GraphicsDriver");
+    if (this.paused) {
+      screenManager.showScreen(new MenuScreen(this.settings));
+      return ;
+    }
+    gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    this.inputs.put("dir", this.joystick.getDir());
+    this.world.move(dt, this.inputs);
+    this.world.render(RenderRequest.NORMAL);
+    let mainSpriteTid = this.gameState.getMainSprite();
+    if (mainSpriteTid==null) {
+      this.mainSprite.hide();
+    }
+    else if (!mainSpriteTid.equals(this.mainSprite.getSprite())) {
+      if (mainSpriteTid.equals(GameStateBehavior.SPRITE_GAME_OVER)) {
+        this.highScoreManager.updateMaybe(this.level, this.gameState.getScore());
+        this.mainSprite.show(mainSpriteTid, 0.3, 1, 1);
+        let btnFont = FontId.of("kenny-mini-20");
+        let nextScr = this.level.getGameMode().equals(GameMode.CAMPAIGN)?new CampaignScreen(this.settings):new FreeRideScreen(this.settings);
+        let restartBtn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.center(-130, 0, 120, 30)).setText("Restart").addOnClickAction(UiEventActions.showScreen(screenManager, new GameScreen(this.settings, this.highScoreManager, this.level)));
+        this.ui.addComponent(ComponentDelay.create(restartBtn, 1));
+        let nextBtn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.center(10, 0, 120, 30)).setText("Next").addOnClickAction(UiEventActions.showScreen(screenManager, nextScr));
+        this.ui.addComponent(ComponentDelay.create(nextBtn, 1));
+      }
+      else {
+        this.mainSprite.show(mainSpriteTid, 1, 0.3, 1);
+      }
+    }
+    gDriver.clearBuffers(BufferId.DEPTH);
+    this.scoreLabel.setText("Score: "+this.gameState.getScore());
     let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
     this.ui.move(dt);
     uiRenderer.render(this.ui);
@@ -38391,65 +39496,557 @@ class BasicApp13 extends TyracornScreen {
     let res = new ArrayList();
     let assets = drivers.getDriver("AssetManager");
     res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
-    res.add(assets.resolveAsync(Path.of("asset:packages/fonts-extra")));
+    res.add(assets.resolveAsync(Path.of("asset:packages/nature")));
+    res.add(assets.resolveAsync(Path.of("asset:packages/audio")));
+    res.add(assets.resolveAsync(Path.of("asset:packages/snake.tap")));
+    res.add(assets.resolveAsync(Path.of("asset:default.tap")));
+    res.add(assets.resolveAsync(Path.of("asset:prefabs.tap")));
+    res.add(assets.resolveAsync(Path.of("asset:scenes.tap")));
     return res;
   }
 
   init(drivers, screenManager, properties) {
-    this.ui = StretchUi.create(UiSizeFncs.landscapePortrait(UiSizeFncs.constantHeight(500), UiSizeFncs.constantWidth(300)));
     let assets = drivers.getDriver("AssetManager");
-    let sizes = Dut.immutableList(12, 14, 16, 20, 24, 32, 48, 64, 72, 80);
-    Fonts.prepareScaledFonts(assets, Dut.copySet(sizes));
-    const fontIdBasess = Dut.immutableList("rubik-regular-", "rubik-bold-", "nobile-regular-", "kenny-blocks-", "kenny-future-", "kenny-future-square-", "kenny-bold-", "kenny-space-", "kenny-mini-", "kenny-thick-");
-    const label = CustomLabel.create().setText("Tyracorn").setFont(FontId.of("rubik-regular-32")).setPosFnc(UiPosFncs.center()).setAlignment(TextAlignment.CENTER);
-    const fontLabel = Label.create().setText("rubik-regular-32").setPosFnc(UiPosFncs.center(0, 160)).setAlignment(TextAlignment.CENTER_TOP);
-    let fontAct = (evtSource) => {
-      let oldFontId = label.getFont().id();
-      let oldSize = this.getFontSize(oldFontId);
-      let oldFontIdBase = this.getFontBase(oldFontId)+"-";
-      let newIdx = fontIdBasess.indexOf(oldFontIdBase)+1;
-      if (newIdx>=fontIdBasess.size()) {
-        newIdx = 0;
-      }
-      label.setFont(FontId.of(fontIdBasess.get(newIdx)+oldSize));
-      fontLabel.setText(fontIdBasess.get(newIdx)+oldSize);
+    Fonts.prepareScaledFonts(assets, Dut.set(20, 32));
+    this.world = RigidBodyWorld.create(drivers).setCollisionLayerMatrix(CollisionLayers.getMatrix());
+    assets.get("Scene", this.level.getSceneId()).emptyWorld(this.world).loadToWorld(this.world, assets);
+    this.gameState = GameStateBehavior.create(ComponentKey.random()).setSettings(this.settings);
+    let gameStateAct = Actor.create(GameScreen.GAME_STATE_ID).addComponent(this.gameState);
+    this.world.actors().add(ActorId.ROOT, gameStateAct);
+    this.buildSnake(assets);
+    let foodGenAct = Actor.create("food-generator").addComponent(FoodGeneratorBehavior.create(ComponentKey.random()));
+    this.world.actors().add(ActorId.ROOT, foodGenAct);
+    let camera = Actor.create("camera").setName("camera").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(0, 8, 5), Vec3.create(0.0, 0.0, 0.0), Vec3.create(0, 1, 0))).addComponent(CameraComponent.create(ComponentKey.CAMERA).setPersp(FMath.toRadians(60), 1, 0.5, 100.0)).addComponent(CameraFovyComponent.create(ComponentKey.CAMERA_FOVY).setDisplaySizeInputKey("display.size").setFovyLandscape(FMath.toRadians(60)).setFovyPortrait(FMath.toRadians(90))).addComponent(CameraControllerComponent.create(ComponentKey.CAMERA_CONTROLLER).setTargetId(GameScreen.SNAKE_HEAD_ID).setPosOffset(Vec3.create(0, 7, 3)).setPosK(0.05).setLookAtK(0.15));
+    this.world.actors().add(ActorId.ROOT, camera);
+    this.ui = StretchUi.create(UiSizeFncs.landscapePortrait(UiSizeFncs.constantHeight(500), UiSizeFncs.constantWidth(300))).setStyler(Uis.create().styler());
+    this.joystick = Joystick.create().setRegionFnc(UiRegionFncs.centerBottom(125, 100, 100)).setKeyCodeMatchers(KeyCodeMatchers.arrowUpOrW(), KeyCodeMatchers.arrowDownOrS(), KeyCodeMatchers.arrowLeftOrA(), KeyCodeMatchers.arrowRightOrD());
+    this.ui.addComponent(this.joystick);
+    let mainSpriteRegFnc = (t) => {
+      let w = t.width()>t.hashCode()?t.width()*0.6:t.width()*0.9;
+      let h = t.width()>t.hashCode()?100:t.height()*0.2;
+      return Rect2.create(t.width()/2-w/2, t.height()/3-h/2, w, h);
     };
-    const alignemnts = Dut.immutableList(TextAlignment.LEFT_TOP, TextAlignment.CENTER_TOP, TextAlignment.RIGHT_TOP, TextAlignment.LEFT_CENTER, TextAlignment.CENTER, TextAlignment.RIGHT_CENTER, TextAlignment.LEFT_BASE, TextAlignment.CENTER_BASE, TextAlignment.RIGHT_BASE, TextAlignment.LEFT_BOTTOM, TextAlignment.CENTER_BOTTOM, TextAlignment.RIGHT_BOTTOM);
-    let alignAct = (evtSource) => {
-      let idx = alignemnts.indexOf(label.getAlignment())+1;
-      if (idx>=alignemnts.size()) {
-        idx = 0;
+    this.mainSprite = MainSpritePanel.create(assets).setRegionFnc(mainSpriteRegFnc);
+    this.ui.addComponent(this.mainSprite);
+    this.scoreLabel = Label.create().addTrait(UiComponentTrait.H3).setPosFnc(UiPosFncs.leftTop(5, 5)).setAlignment(TextAlignment.LEFT_TOP).setText("Score: 0");
+    this.ui.addComponent(this.scoreLabel);
+    let exitBtn = Button.create().addTrait(UiComponentTrait.CROSS).setRegionFnc(UiRegionFncs.rightTop(25, 0, 25, 25)).addOnClickAction(UiEventActions.showScreen(screenManager, new MenuScreen(this.settings)));
+    this.ui.addComponent(exitBtn);
+    this.ui.subscribe(drivers);
+    let dlist = InputCacheDisplayListener.create(this.inputs);
+    screenManager.addLeaveAction(UiActions.removeDisplayListener(drivers, dlist));
+    drivers.getDriver("DisplayDriver").addDisplayistener(dlist);
+  }
+
+  leave(drivers) {
+    this.ui.unsubscribe(drivers);
+    this.world.destroy(drivers);
+  }
+
+  pause(drivers) {
+    this.paused = true;
+  }
+
+  buildSnake(assets) {
+    let spawns = GameActors.findAllByTag(this.world.actors(), ActorTag.of("snake-spawn"));
+    let snakeSpawn = spawns.get(Randoms.nextInt(0, spawns.size()));
+    let rpGen = snakeSpawn.getComponentByKey("RpGeneratorComponent", ComponentKey.of("snake-spawn"));
+    let headPos = rpGen.nextPoint().withY(0.5);
+    let angle = FMath.PI*Randoms.nextInt(0, 4)*0.5;
+    let headPrefab = assets.get("ActorPrefab", ActorPrefabId.of("snake-head-1"));
+    let headCr = CreateActorRequest.create(headPrefab, GameScreen.SNAKE_HEAD_ID, headPos, Quaternion.rotY(angle));
+    let headActor = this.world.constructActor(headCr);
+    let hbeh = headActor.getComponent("SnakeHeadBehavior");
+    hbeh.scaleSpeed(1+(this.level.getDifficulty()-1)/4);
+    let neckPrefab = assets.get("ActorPrefab", ActorPrefabId.of("snake-neck-1"));
+    let neck1Pos = headActor.getComponent("TransformComponent").toGlobal(Vec3.create(0, 0, 0.5));
+    let neck1Cr = CreateActorRequest.create(neckPrefab, GameScreen.SNAKE_NECK_1_ID, neck1Pos, Quaternion.rotY(angle));
+    let neck1Actor = this.world.constructActor(neck1Cr);
+    neck1Actor.addComponent(ShadowMoveBehavior.create(ComponentKey.random()).setTargetActorId(GameScreen.SNAKE_HEAD_ID).setDistance(0.5));
+    let neck2Pos = neck1Actor.getComponent("TransformComponent").toGlobal(Vec3.create(0, 0, 0.5));
+    let neck2Cr = CreateActorRequest.create(neckPrefab, GameScreen.SNAKE_NECK_2_ID, neck2Pos, Quaternion.rotY(angle));
+    let neck2Actor = this.world.constructActor(neck2Cr);
+    neck2Actor.addComponent(ShadowMoveBehavior.create(ComponentKey.random()).setTargetActorId(GameScreen.SNAKE_NECK_1_ID).setDistance(0.5));
+    let tailPos = neck2Actor.getComponent("TransformComponent").toGlobal(Vec3.create(0, 0, 0.5));
+    let tailPrefab = assets.get("ActorPrefab", ActorPrefabId.of("snake-tail-1"));
+    let tailCr = CreateActorRequest.create(tailPrefab, GameScreen.SNAKE_TAIL_ID, tailPos, Quaternion.rotY(angle));
+    let tailActor = this.world.constructActor(tailCr);
+    tailActor.addComponent(ShadowMoveBehavior.create(ComponentKey.random()).setTargetActorId(GameScreen.SNAKE_NECK_2_ID).setDistance(0.5));
+  }
+
+}
+classRegistry.GameScreen = GameScreen;
+const createGameState = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
       }
-      label.setAlignment(alignemnts.get(idx));
-    };
-    const texts = Dut.immutableList("Tyracorn", "Hello World!!!", "I love you");
-    let textAct = (evtSource) => {
-      let idx = texts.indexOf(label.getText())+1;
-      if (idx>=texts.size()) {
-        idx = 0;
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const GameState = Object.freeze({
+  STARTING: createGameState("STARTING"),
+  PLAYING: createGameState("PLAYING"),
+  GAME_OVER: createGameState("GAME_OVER"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
       }
-      label.setText(texts.get(idx));
-    };
-    let sizeAct = (evtSource) => {
-      let oldFontId = label.getFont().id();
-      let oldSize = this.getFontSize(oldFontId);
-      let oldFontIdBase = this.getFontBase(oldFontId)+"-";
-      let newIdx = sizes.indexOf(oldSize)+1;
-      if (newIdx>=sizes.size()) {
-        newIdx = 0;
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
+class GameStateBehavior extends Behavior {
+  static SPRITE_3 = TextureId.of("3");
+  static SPRITE_2 = TextureId.of("2");
+  static SPRITE_1 = TextureId.of("1");
+  static SPRITE_GO = TextureId.of("go");
+  static SPRITE_GAME_OVER = TextureId.of("game-over");
+  settings;
+  time = -3.5;
+  state = GameState.STARTING;
+  score = 0;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "GameStateBehavior";
+  }
+
+  move(dt, inputs) {
+    let before = this.getMainSprite();
+    this.time = this.time+dt;
+    let after = this.getMainSprite();
+    if (before!=null&&after!=null) {
+      if (before.equals(GameStateBehavior.SPRITE_3)&&after.equals(GameStateBehavior.SPRITE_2)&&this.isSoundEnabled()) {
+        this.world().audio().preparePlayback(AudioPlaybackId.random(), AudioTrackId.of("zap2")).setGain(this.getVolume()).play();
       }
-      label.setFont(FontId.of(oldFontIdBase+sizes.get(newIdx)));
-      fontLabel.setText(oldFontIdBase+sizes.get(newIdx));
+      else if (before.equals(GameStateBehavior.SPRITE_2)&&after.equals(GameStateBehavior.SPRITE_1)&&this.isSoundEnabled()) {
+        this.world().audio().preparePlayback(AudioPlaybackId.random(), AudioTrackId.of("zap2")).setGain(this.getVolume()).play();
+      }
+      else if (before.equals(GameStateBehavior.SPRITE_1)&&after.equals(GameStateBehavior.SPRITE_GO)&&this.isSoundEnabled()) {
+        this.world().audio().preparePlayback(AudioPlaybackId.random(), AudioTrackId.of("zap1")).setGain(this.getVolume()).play();
+      }
+    }
+    if (this.state.equals(GameState.STARTING)&&this.time>=0) {
+      this.state = GameState.PLAYING;
+    }
+  }
+
+  getState() {
+    return this.state;
+  }
+
+  toGameOver() {
+    this.state = GameState.GAME_OVER;
+    return this;
+  }
+
+  getMainSprite() {
+    if (this.state.equals(GameState.STARTING)) {
+      if (this.time<-3) {
+        return null;
+      }
+      else if (this.time<-2) {
+        return GameStateBehavior.SPRITE_3;
+      }
+      else if (this.time<-1) {
+        return GameStateBehavior.SPRITE_2;
+      }
+      else if (this.time<0) {
+        return GameStateBehavior.SPRITE_1;
+      }
+      else if (this.time<1) {
+        return GameStateBehavior.SPRITE_GO;
+      }
+    }
+    if (this.state.equals(GameState.PLAYING)) {
+      if (this.time<1) {
+        return GameStateBehavior.SPRITE_GO;
+      }
+    }
+    else if (this.state.equals(GameState.GAME_OVER)) {
+      return GameStateBehavior.SPRITE_GAME_OVER;
+    }
+    return null;
+  }
+
+  getScore() {
+    return this.score;
+  }
+
+  incrementScore() {
+    this.score = this.score+1;
+    return this;
+  }
+
+  isSoundEnabled() {
+    return this.settings.getBoolean(PropertyKey.of("audio.sound.enabled"));
+  }
+
+  getVolume() {
+    return this.settings.getFloat(PropertyKey.of("audio.sound.volume"));
+  }
+
+  setSettings(settings) {
+    Guard.notNull(settings, "settings cannot be null");
+    this.settings = settings;
+    return this;
+  }
+
+  static create(key) {
+    return new GameStateBehavior(key);
+  }
+
+}
+classRegistry.GameStateBehavior = GameStateBehavior;
+class HighScoreManager {
+  properties;
+  constructor() {
+  }
+
+  getClass() {
+    return "HighScoreManager";
+  }
+
+  guardInvariants() {
+  }
+
+  get(level) {
+    return this.properties.getInt(level.getHighscoreKey(), 0);
+  }
+
+  updateMaybe(level, sc) {
+    let chs = this.get(level);
+    if (sc<=chs) {
+      return false;
+    }
+    this.properties.put(level.getHighscoreKey(), sc);
+    return true;
+  }
+
+  getCampaignScore() {
+    let res = 0;
+    for (let level of Levels.CAMPAIGN) {
+      res = res+this.get(level);
+    }
+    return res;
+  }
+
+  isFreeRideOpen() {
+    return this.getCampaignScore()>=Levels.FREE_PLAY_REQUIRED_SCORE;
+  }
+
+  clearAll() {
+    this.properties.removeAll();
+  }
+
+  toString() {
+  }
+
+  static create(storage) {
+    let res = new HighScoreManager();
+    res.properties = LocalDataConfigProperties.create(storage, LocalDataKey.of("highscore.properties"));
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.HighScoreManager = HighScoreManager;
+class Level {
+  gameMode;
+  key;
+  name;
+  imageId;
+  sceneId;
+  difficulty;
+  requiredScore;
+  constructor() {
+  }
+
+  getClass() {
+    return "Level";
+  }
+
+  guardInvariants() {
+  }
+
+  getGameMode() {
+    return this.gameMode;
+  }
+
+  getName() {
+    return this.name;
+  }
+
+  getImageId() {
+    return this.imageId;
+  }
+
+  getSceneId() {
+    return this.sceneId;
+  }
+
+  getDifficulty() {
+    return this.difficulty;
+  }
+
+  getRequiredScore() {
+    return this.requiredScore;
+  }
+
+  withDifficulty(difficulty) {
+    let res = new Level();
+    res.gameMode = this.gameMode;
+    res.key = this.key;
+    res.name = this.name;
+    res.imageId = this.imageId;
+    res.sceneId = this.sceneId;
+    res.difficulty = difficulty;
+    res.requiredScore = this.requiredScore;
+    res.guardInvariants();
+    return res;
+  }
+
+  getHighscoreKey() {
+    if (this.gameMode.equals(GameMode.CAMPAIGN)) {
+      return PropertyKey.of("highscore."+this.key);
+    }
+    else if (this.gameMode.equals(GameMode.FREE_PLAY)) {
+      return PropertyKey.of("highscore."+this.key+"-"+this.difficulty);
+    }
+    else {
+      throw new Error("unknown game more: "+this.gameMode);
+    }
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
+  toString() {
+  }
+
+  static create(gameMode, key, name, imageId, sceneId, difficulty, requiredScore) {
+    let res = new Level();
+    res.gameMode = gameMode;
+    res.key = key;
+    res.name = name;
+    res.imageId = imageId;
+    res.sceneId = sceneId;
+    res.difficulty = difficulty;
+    res.requiredScore = requiredScore;
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.Level = Level;
+class Levels {
+  static CAMPAIGN = Dut.immutableList(Level.create(GameMode.CAMPAIGN, "campaign-00", "Level 1", TextureId.of("level-1"), SceneId.of("level-1"), 1, 0), Level.create(GameMode.CAMPAIGN, "campaign-01", "Level 2", TextureId.of("level-2"), SceneId.of("level-2"), 1, 30), Level.create(GameMode.CAMPAIGN, "campaign-02", "Level 3", TextureId.of("level-1"), SceneId.of("level-1"), 2, 60), Level.create(GameMode.CAMPAIGN, "campaign-03", "Level 4", TextureId.of("level-3"), SceneId.of("level-3"), 2, 100), Level.create(GameMode.CAMPAIGN, "campaign-04", "Level 5", TextureId.of("level-2"), SceneId.of("level-2"), 2, 140), Level.create(GameMode.CAMPAIGN, "campaign-05", "Level 6", TextureId.of("level-3"), SceneId.of("level-3"), 3, 180), Level.create(GameMode.CAMPAIGN, "campaign-06", "Level 7", TextureId.of("level-1"), SceneId.of("level-1"), 3, 220), Level.create(GameMode.CAMPAIGN, "campaign-07", "Level 8", TextureId.of("level-2"), SceneId.of("level-2"), 4, 265), Level.create(GameMode.CAMPAIGN, "campaign-08", "Level 9", TextureId.of("level-3"), SceneId.of("level-3"), 4, 310), Level.create(GameMode.CAMPAIGN, "campaign-09", "Level 10", TextureId.of("level-4"), SceneId.of("level-4"), 5, 350));
+  static FREE_PLAY = Dut.immutableList(Level.create(GameMode.FREE_PLAY, "free-00", "Level 1", TextureId.of("level-1"), SceneId.of("level-1"), 1, 0), Level.create(GameMode.FREE_PLAY, "free-01", "Level 2", TextureId.of("level-2"), SceneId.of("level-2"), 1, 0), Level.create(GameMode.FREE_PLAY, "free-02", "Level 3", TextureId.of("level-3"), SceneId.of("level-3"), 1, 0), Level.create(GameMode.FREE_PLAY, "free-03", "Level 4", TextureId.of("level-4"), SceneId.of("level-4"), 1, 0));
+  static FREE_PLAY_REQUIRED_SCORE = 400;
+  constructor() {
+  }
+
+  getClass() {
+    return "Levels";
+  }
+
+}
+classRegistry.Levels = Levels;
+class MainSpritePanel extends UiComponent {
+  assets;
+  spriteContainer;
+  sprite;
+  visible;
+  startScale;
+  endScale;
+  duration;
+  atime;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "MainSpritePanel";
+  }
+
+  guardInvariants() {
+  }
+
+  init(container) {
+    this.spriteContainer.init(container);
+  }
+
+  move(dt) {
+    if (!this.visible||this.atime>this.duration) {
+      return ;
+    }
+    let t = this.atime/this.duration;
+    let scale = (1-t)*this.startScale+t*this.endScale;
+    this.sprite.setRegionFnc(this.createSpriteRegFnc(scale));
+    this.atime = this.atime+dt;
+  }
+
+  draw(painter) {
+    if (this.visible) {
+      this.spriteContainer.draw(painter);
+    }
+  }
+
+  onContainerResize(size) {
+    this.spriteContainer.onContainerResize(size);
+  }
+
+  setRegionFnc(regionFnc) {
+    this.spriteContainer.setRegionFnc(regionFnc);
+    return this;
+  }
+
+  toString() {
+  }
+
+  getSprite() {
+    return this.visible?this.sprite.getTexture():null;
+  }
+
+  show(sprite, startScale, endScale, duration) {
+    this.sprite.setTexture(sprite);
+    this.sprite.setRegionFnc(this.createSpriteRegFnc(startScale));
+    this.startScale = startScale;
+    this.endScale = endScale;
+    this.duration = duration;
+    this.atime = 0;
+    this.visible = true;
+    return this;
+  }
+
+  hide() {
+    this.visible = false;
+    return this;
+  }
+
+  createSpriteRegFnc(scale) {
+    let sprTex = this.assets.get("Texture", this.sprite.getTexture());
+    let sprW = sprTex.getWidth();
+    let sprH = sprTex.getHeight();
+    let sprAsp = sprW/sprH;
+    return (s) => {
+      if (s.width()<1||s.height()<1) {
+        return Rect2.create(Pos2.ZERO, s);
+      }
+      let aspect = s.width()/s.height();
+      if (sprAsp>=aspect) {
+        let w = s.width()*scale;
+        let h = sprH*s.width()/sprW*scale;
+        return Rect2.create(s.width()/2-w/2, s.height()/2-h/2, w, h);
+      }
+      else {
+        let w = sprW*s.height()/sprH*scale;
+        let h = s.height()*scale;
+        return Rect2.create(s.width()/2-w/2, s.height()/2-h/2, w, h);
+      }
     };
-    this.ui.addComponent(Panel.create().setRegionFnc(UiRegionFncs.center(5, 5)));
-    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(-130, 80, 120, 30)).setText("Font").addOnClickAction(fontAct));
-    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(10, 80, 120, 30)).setText("Alignment").addOnClickAction(alignAct));
-    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(-130, 120, 120, 30)).setText("Text").addOnClickAction(textAct));
-    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(10, 120, 120, 30)).setText("Size").addOnClickAction(sizeAct));
-    this.ui.addComponent(label);
-    this.ui.addComponent(fontLabel);
+  }
+
+  static create(assets) {
+    let res = new MainSpritePanel();
+    res.assets = assets;
+    res.spriteContainer = Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setClipRegion(false).setInnerSizeFnc(UiSizeFncs.identity()).setRegionFnc(UiRegionFncs.full());
+    res.sprite = ImageView.create().setRegionFnc(UiRegionFncs.full()).setTexture("empty");
+    res.spriteContainer.addComponent(res.sprite);
+    res.visible = false;
+    res.startScale = 1;
+    res.endScale = 1;
+    res.duration = 1;
+    res.atime = 0;
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.MainSpritePanel = MainSpritePanel;
+class MenuScreen extends TyracornScreen {
+  settings;
+  ui = null;
+  constructor(settings) {
+    super();
+    this.settings = settings;
+  }
+
+  getClass() {
+    return "MenuScreen";
+  }
+
+  move(drivers, screenManager, dt) {
+    let gDriver = drivers.getDriver("GraphicsDriver");
+    gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
+  }
+
+  load(drivers, screenManager, properties) {
+    let res = new ArrayList();
+    let assets = drivers.getDriver("AssetManager");
+    res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
+    return res;
+  }
+
+  init(drivers, screenManager, properties) {
+    if (this.settings==null) {
+      this.settings = LocalDataConfigProperties.create(drivers.getDriver("LocalDataStorage"), LocalDataKey.of("settings.properties")).withDefaults(Dut.map(PropertyKey.of("audio.sound.enabled"), "true", PropertyKey.of("audio.sound.volume"), "1"));
+    }
+    let highScoreManager = HighScoreManager.create(drivers.getDriver("LocalDataStorage"));
+    Uis.prepareScaledFonts(drivers);
+    this.ui = StretchUi.create(UiSizeFncs.landscapePortrait(UiSizeFncs.constantHeight(500), UiSizeFncs.constantWidth(300))).setStyler(Uis.create().styler());
+    this.ui.addComponent(ImageView.create().setTexture("snake").setRegionFnc(UiRegionFncs.center(-90, -140, 180, 100)));
+    let playBtn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.center(-60, -20, 120, 30)).setText("Campaign").addOnClickAction(UiEventActions.showScreen(screenManager, new CampaignScreen(this.settings)));
+    this.ui.addComponent(playBtn);
+    let freeRideBtn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.center(-60, 20, 120, 30)).setText("Free Ride").setDisabled(!highScoreManager.isFreeRideOpen()).addOnClickAction(UiEventActions.showScreen(screenManager, new FreeRideScreen(this.settings)));
+    this.ui.addComponent(freeRideBtn);
+    let settingsBtn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.center(-60, 60, 120, 30)).setText("Settings").addOnClickAction(UiEventActions.showScreen(screenManager, new SettingsScreen(this.settings)));
+    this.ui.addComponent(settingsBtn);
+    let aboutBtn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.center(-60, 100, 120, 30)).setText("About").addOnClickAction(UiEventActions.showScreen(screenManager, new AboutScreen()));
+    this.ui.addComponent(aboutBtn);
     if (drivers.getPlatform().isExitable()) {
-      this.ui.addComponent(PlayUis.createExitButton(UiEventActions.exitApp(screenManager)));
+      let exitBtn = Button.create().addTrait(UiComponentTrait.CROSS).setRegionFnc(UiRegionFncs.rightTop(25, 0, 25, 25)).addOnClickAction(UiEventActions.exitApp(screenManager));
+      this.ui.addComponent(exitBtn);
     }
     this.ui.subscribe(drivers);
   }
@@ -38458,23 +40055,459 @@ class BasicApp13 extends TyracornScreen {
     this.ui.unsubscribe(drivers);
   }
 
-  getFontBase(fontName) {
-    let parts = fontName.split("-");
-    let res = parts[0];
-    for (let i = 1; i<parts.length-1; ++i) {
-      res = res+"-"+parts[i];
-    }
-    return res;
+}
+classRegistry.MenuScreen = MenuScreen;
+class OscilatorBehavior extends Behavior {
+  trans;
+  amplitude = Vec3.create(0, 0.1, 0);
+  frequency = Vec3.create(1, 1, 1);
+  basePos;
+  time = 0;
+  constructor(key) {
+    super(key);
   }
 
-  getFontSize(fontName) {
-    let parts = fontName.split("-");
-    let resStr = parts[parts.length-1];
-    return Integer.parseInt(resStr);
+  getClass() {
+    return "OscilatorBehavior";
+  }
+
+  init() {
+    this.trans = this.actor().getComponent("TransformComponent");
+  }
+
+  move(dt, inputs) {
+    if (this.basePos==null) {
+      this.basePos = this.trans.getPos();
+    }
+    this.time = this.time+dt;
+    let dx = this.amplitude.x()*FMath.sin(this.time*this.frequency.x()*2*FMath.PI);
+    let dy = this.amplitude.y()*FMath.sin(this.time*this.frequency.y()*2*FMath.PI);
+    let dz = this.amplitude.z()*FMath.sin(this.time*this.frequency.z()*2*FMath.PI);
+    this.trans.setPos(this.basePos.add(dx, dy, dz));
+  }
+
+  setPrefabProperties(idMapping, properties) {
+    if (properties.containsKey("amplitude")) {
+      this.amplitude = Jsons.toVec3("amplitude");
+    }
+    if (properties.containsKey("frequency")) {
+      this.frequency = Jsons.toVec3("frequency");
+    }
+  }
+
+  static create(key) {
+    return new OscilatorBehavior(key);
   }
 
 }
-classRegistry.BasicApp13 = BasicApp13;
+classRegistry.OscilatorBehavior = OscilatorBehavior;
+class PosRotPoint {
+  pos;
+  rot;
+  constructor() {
+  }
+
+  getClass() {
+    return "PosRotPoint";
+  }
+
+  guardInvariants() {
+  }
+
+  getPos() {
+    return this.pos;
+  }
+
+  getRot() {
+    return this.rot;
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
+  toString() {
+  }
+
+  static create(pos, rot) {
+    let res = new PosRotPoint();
+    res.pos = pos;
+    res.rot = rot;
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.PosRotPoint = PosRotPoint;
+class SettingsScreen extends TyracornScreen {
+  static SOUND_VOLUME_KEY = PropertyKey.of("audio.sound.volume");
+  settings;
+  ui;
+  constructor(settings) {
+    super();
+    this.settings = settings;
+    this.guardInvariants();
+  }
+
+  getClass() {
+    return "SettingsScreen";
+  }
+
+  guardInvariants() {
+  }
+
+  move(drivers, screenManager, dt) {
+    let gDriver = drivers.getDriver("GraphicsDriver");
+    gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    gDriver.clearBuffers(BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    this.ui.move(dt);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
+  }
+
+  load(drivers, screenManager, properties) {
+    let res = new ArrayList();
+    let assets = drivers.getDriver("AssetManager");
+    res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
+    return res;
+  }
+
+  init(drivers, screenManager, properties) {
+    let storage = drivers.getDriver("LocalDataStorage");
+    this.ui = StretchUi.create(UiSizeFncs.landscapePortrait(UiSizeFncs.constantHeight(500), UiSizeFncs.constantWidth(300))).setStyler(Uis.create().styler());
+    let uiTop = -100;
+    let header = Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.center(0, uiTop)).setText("Settings").setAlignment(TextAlignment.CENTER_TOP);
+    this.ui.addComponent(header);
+    const soundVol = Label.create().setPosFnc(UiPosFncs.center(65, uiTop+95)).setText(Formats.floatToFixedDecimals(this.settings.getFloat(SettingsScreen.SOUND_VOLUME_KEY)*10, 0)).setAlignment(TextAlignment.CENTER);
+    this.ui.addComponent(soundVol);
+    let soundVolDownAct = (evtSource) => {
+      let vol = this.settings.getFloat(SettingsScreen.SOUND_VOLUME_KEY);
+      vol = FMath.clamp(vol-0.1, 0, 1);
+      this.settings.put(SettingsScreen.SOUND_VOLUME_KEY, vol);
+      soundVol.setText(Formats.floatToFixedDecimals(vol*10, 0));
+    };
+    let soundVolDownBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.center(10, uiTop+80, 30, 30)).setText("-").addOnClickAction(soundVolDownAct);
+    this.ui.addComponent(soundVolDownBtn);
+    let soundVolUpAct = (evtSource) => {
+      let vol = this.settings.getFloat(SettingsScreen.SOUND_VOLUME_KEY);
+      vol = FMath.clamp(vol+0.1, 0, 1);
+      this.settings.put(SettingsScreen.SOUND_VOLUME_KEY, vol);
+      soundVol.setText(Formats.floatToFixedDecimals(vol*10, 0));
+    };
+    let soundVolUpBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.center(90, uiTop+80, 30, 30)).setText("+").addOnClickAction(soundVolUpAct);
+    this.ui.addComponent(soundVolUpBtn);
+    let soundToggleAct = (evtSource) => {
+      let btn = evtSource;
+      this.settings.put(PropertyKey.of("audio.sound.enabled"), btn.isToggledOn());
+    };
+    let soundToggle = ToggleButton.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.center(-120, uiTop+80, 120, 30)).setText("Sound").toggle(this.settings.getBoolean(PropertyKey.of("audio.sound.enabled"))).addOnToggleAction(soundToggleAct);
+    this.ui.addComponent(soundToggle);
+    let resetHsAct = (evtSource) => {
+      let hsm = HighScoreManager.create(storage);
+      hsm.clearAll();
+    };
+    let resetHsBtn = Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.center(-80, uiTop+125, 160, 30)).setText("Reset Campaign").addOnClickAction(resetHsAct);
+    this.ui.addComponent(resetHsBtn);
+    let backBtn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.center(-60, uiTop+170, 120, 30)).setText("Back").addOnClickAction(UiEventActions.showScreen(screenManager, new MenuScreen(this.settings)));
+    this.ui.addComponent(backBtn);
+    let exitBtn = Button.create().addTrait(UiComponentTrait.CROSS).setRegionFnc(UiRegionFncs.rightTop(25, 0, 25, 25)).addOnClickAction(UiEventActions.showScreen(screenManager, new MenuScreen(this.settings)));
+    this.ui.addComponent(exitBtn);
+    this.ui.subscribe(drivers);
+  }
+
+  leave(drivers) {
+    drivers.getDriver("AudioDriver").getMixer().stopAll();
+    this.ui.unsubscribe(drivers);
+  }
+
+}
+classRegistry.SettingsScreen = SettingsScreen;
+class ShadowMoveBehavior extends Behavior {
+  targetActorId = null;
+  distance;
+  trace = new ArrayList();
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "ShadowMoveBehavior";
+  }
+
+  move(dt, inputs) {
+    if (!this.world().actors().exists(this.targetActorId)) {
+      return ;
+    }
+    if (this.trace.isEmpty()) {
+      return ;
+    }
+    let dst = 0;
+    let cut = -1;
+    for (let i = this.trace.size()-1; i>0; --i) {
+      let segDst = this.trace.get(i).getPos().dist(this.trace.get(i-1).getPos());
+      if (dst+segDst<this.distance) {
+        dst = dst+segDst;
+      }
+      else {
+        cut = i-1;
+        break;
+      }
+    }
+    if (cut==-1) {
+      let mytc = this.actor().getComponent("TransformComponent");
+      let mytr = PosRotPoint.create(mytc.getPos(), mytc.getRot());
+      let dstAfter = dst+this.trace.get(0).getPos().dist(mytr.getPos());
+      if (dstAfter>this.distance) {
+        if (dstAfter-dst>1e-4) {
+          let t = (this.distance-dstAfter)/(dst-dstAfter);
+          mytc.setPos(mytc.getPos().interpolate(this.trace.get(0).getPos(), t));
+          mytc.setRot(this.interpolateRot(mytc.getRot(), this.trace.get(0).getRot(), t));
+        }
+      }
+    }
+    else {
+      let mytc = this.actor().getComponent("TransformComponent");
+      for (let i = 0; i<cut; ++i) {
+        this.trace.remove(this.trace.get(0));
+      }
+      let dstAfter = dst+this.trace.get(0).getPos().dist(this.trace.get(1).getPos());
+      let t = (this.distance-dstAfter)/(dst-dstAfter);
+      mytc.setPos(this.trace.get(0).getPos().interpolate(this.trace.get(1).getPos(), t));
+      mytc.setRot(this.interpolateRot(this.trace.get(0).getRot(), this.trace.get(1).getRot(), t));
+    }
+  }
+
+  lateMove(dt, inputs) {
+    if (this.targetActorId==null||!this.world().actors().exists(this.targetActorId)) {
+      return ;
+    }
+    let act = this.world().actors().get(this.targetActorId);
+    let tc = act.getComponent("TransformComponent");
+    if (this.trace.isEmpty()||tc.getPos().dist(this.trace.get(this.trace.size()-1).getPos())>1e-4) {
+      this.trace.add(PosRotPoint.create(tc.getPos(), tc.getRot()));
+    }
+  }
+
+  setProperties(properties) {
+    if (properties.containsKey("actorId")) {
+      this.targetActorId = ActorId.of(properties.get("actorId"));
+      this.trace.clear();
+    }
+    if (properties.containsKey("distance")) {
+      this.distance = Float.valueOf(properties.get("distance"));
+    }
+  }
+
+  getTargetActorId() {
+    return this.targetActorId;
+  }
+
+  setTargetActorId(targetActorId) {
+    this.targetActorId = targetActorId;
+    this.trace.clear();
+    return this;
+  }
+
+  setDistance(distance) {
+    this.distance = distance;
+    return this;
+  }
+
+  interpolateRot(a, b, t) {
+    let ti = 1-t;
+    let aNeg = a.negate();
+    if (aNeg.dist(b)<a.dist(b)) {
+      a = aNeg;
+    }
+    return Quaternion.create(ti*a.a()+t*b.a(), ti*a.b()+t*b.b(), ti*a.c()+t*b.c(), ti*a.d()+t*b.d()).normalize();
+  }
+
+  static create(key) {
+    return new ShadowMoveBehavior(key);
+  }
+
+}
+classRegistry.ShadowMoveBehavior = ShadowMoveBehavior;
+class SnakeHeadBehavior extends Behavior {
+  static FWD = Vec3.create(0, 0, -1);
+  static EAT_TRACK_IDS = Dut.immutableList(AudioTrackId.of("eat-1"), AudioTrackId.of("eat-2"), AudioTrackId.of("eat-3"), AudioTrackId.of("eat-4"), AudioTrackId.of("eat-5"));
+  static GAME_OVER_TRACK_IDS = Dut.immutableList(AudioTrackId.of("game-over-1"));
+  gameStateScript = null;
+  speed = 2;
+  turnSpeed = 0.7*FMath.PI;
+  targetDir = null;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "SnakeHeadBehavior";
+  }
+
+  init() {
+    this.gameStateScript = this.world().actors().get(GameScreen.GAME_STATE_ID).getComponent("GameStateBehavior");
+    let tc = this.actor().getComponent("TransformComponent");
+    let zero = tc.toGlobal(Vec3.ZERO);
+    let fwd = tc.toGlobal(SnakeHeadBehavior.FWD);
+    let currDir = fwd.subAndNormalize(zero);
+    this.targetDir = Vec2.create(currDir.x(), -currDir.z());
+  }
+
+  move(dt, inputs) {
+    if (!this.gameStateScript.getState().equals(GameState.PLAYING)) {
+      return ;
+    }
+    let tc = this.actor().getComponent("TransformComponent");
+    let zero = tc.toGlobal(Vec3.ZERO);
+    let fwd = tc.toGlobal(SnakeHeadBehavior.FWD);
+    let currDir = fwd.subAndNormalize(zero);
+    let mv = currDir.scale(dt*this.speed);
+    this.actor().getComponent("TransformComponent").move(mv);
+    let dir = inputs.getVec2("dir", Vec2.ZERO);
+    if (dir.mag()>0.7) {
+      let dx = FMath.abs(dir.x())>=FMath.abs(dir.y())?FMath.signum(dir.x()):0;
+      let dy = FMath.abs(dir.x())<FMath.abs(dir.y())?FMath.signum(dir.y()):0;
+      let newTargetDir = Vec2.create(dx, dy);
+      if (!newTargetDir.equals(this.targetDir)&&!newTargetDir.add(this.targetDir).equals(Vec2.ZERO)) {
+        this.targetDir = newTargetDir;
+      }
+    }
+    dir = dir.normalize();
+    let turn = -FMath.atan2(currDir.x(), -currDir.z());
+    let targetTurn = -FMath.atan2(this.targetDir.x(), this.targetDir.y());
+    let maxdTurn = dt*this.turnSpeed;
+    if (FMath.abs(turn-targetTurn)<=maxdTurn||FMath.abs(turn+2*FMath.PI-targetTurn)<=maxdTurn||FMath.abs(turn-2*FMath.PI-targetTurn)<=maxdTurn) {
+      turn = targetTurn;
+    }
+    else if (targetTurn>turn) {
+      if (targetTurn-turn<turn-targetTurn+FMath.PI*2) {
+        turn = turn+maxdTurn;
+        if (turn>FMath.PI) {
+          turn = turn-2*FMath.PI;
+        }
+      }
+      else {
+        turn = turn-maxdTurn;
+        if (turn<-FMath.PI) {
+          turn = turn+2*FMath.PI;
+        }
+      }
+    }
+    else {
+      if (turn-targetTurn<targetTurn-turn+FMath.PI*2) {
+        turn = turn-maxdTurn;
+        if (turn<-FMath.PI) {
+          turn = turn+2*FMath.PI;
+        }
+      }
+      else {
+        turn = turn+maxdTurn;
+        if (turn>FMath.PI) {
+          turn = turn-2*FMath.PI;
+        }
+      }
+    }
+    this.actor().getComponent("TransformComponent").setRot(Quaternion.rotY(turn));
+  }
+
+  lateMove(dt, inputs) {
+    if (!this.gameStateScript.getState().equals(GameState.PLAYING)) {
+      return ;
+    }
+    let collider = this.actor().getComponent("ColliderComponent");
+    let cols = this.world().collisions().getColliderIntersections(collider);
+    for (let col of cols) {
+      let cl = col.getLayer();
+      if (cl.equals(CollisionLayers.FOOD)) {
+        if (this.gameStateScript.isSoundEnabled()) {
+          this.world().audio().preparePlayback(AudioPlaybackId.random(), Randoms.pickOne(SnakeHeadBehavior.EAT_TRACK_IDS)).setGain(this.gameStateScript.getVolume()).play();
+        }
+        let fact = col.getActor();
+        this.world().actors().remove(fact.getId());
+        let tailAct = this.world().actors().get(GameScreen.SNAKE_TAIL_ID);
+        let tailTrans = tailAct.getComponent("TransformComponent");
+        let tailMvBeh = tailAct.getComponent("ShadowMoveBehavior");
+        let snakeBodyPrefab = this.world().assets().get("ActorPrefab", ActorPrefabId.of("snake-body-1"));
+        let breq = CreateActorRequest.create(snakeBodyPrefab, null, tailTrans.getPos(), tailTrans.getRot());
+        let bodyPart = this.world().constructActor(breq);
+        bodyPart.addComponent(ShadowMoveBehavior.create(ComponentKey.random()).setTargetActorId(tailMvBeh.getTargetActorId()).setDistance(0.7));
+        tailMvBeh.setTargetActorId(bodyPart.getId());
+        this.gameStateScript.incrementScore();
+      }
+      else {
+        this.gameStateScript.toGameOver();
+        if (this.gameStateScript.isSoundEnabled()) {
+          this.world().audio().preparePlayback(AudioPlaybackId.random(), Randoms.pickOne(SnakeHeadBehavior.GAME_OVER_TRACK_IDS)).setGain(1).play();
+        }
+      }
+    }
+  }
+
+  setPrefabProperties(idMapping, properties) {
+    if (properties.containsKey("speed")) {
+      this.speed = Float.valueOf(properties.get("speed"));
+    }
+    if (properties.containsKey("turnSpeed")) {
+      this.turnSpeed = Float.valueOf(properties.get("turnSpeed"));
+    }
+  }
+
+  scaleSpeed(sf) {
+    this.speed = this.speed*sf;
+    this.turnSpeed = this.turnSpeed*sf;
+    return this;
+  }
+
+  static create(key) {
+    return new SnakeHeadBehavior(key);
+  }
+
+}
+classRegistry.SnakeHeadBehavior = SnakeHeadBehavior;
+class Uis {
+  mStyler;
+  constructor() {
+  }
+
+  getClass() {
+    return "Uis";
+  }
+
+  guardInvariants() {
+  }
+
+  uiSizeFnc() {
+    return UiSizeFncs.constantHeight(1600);
+  }
+
+  styler() {
+    if (this.mStyler==null) {
+      this.mStyler = DefaultUiStyler.create().setH1Font(FontId.of("kenny-mini-40")).setH1Color(Rgba.WHITE).setH2Font(FontId.of("kenny-mini-30")).setH2Color(Rgba.WHITE).setH3Font(FontId.of("kenny-mini-32")).setH3Color(Rgba.WHITE).setMediumTextFont(FontId.of("kenny-mini-20")).setTextColor(Rgba.WHITE).setButtonLabelFont(FontId.of("kenny-mini-20")).setButtonLabelColor(Rgba.WHITE).setDisabledButtonLabelColor(Rgba.gray(0.8));
+    }
+    return this.mStyler;
+  }
+
+  toString() {
+  }
+
+  static create() {
+    let res = new Uis();
+    res.guardInvariants();
+    return res;
+  }
+
+  static prepareScaledFonts(drivers) {
+    let assets = drivers.getDriver("AssetManager");
+    Fonts.prepareScaledFonts(assets, Dut.set(20, 30, 32, 40));
+  }
+
+}
+classRegistry.Uis = Uis;
 
 
 // -------------------------------------
@@ -38859,7 +40892,7 @@ async function main() {
     drivers = new DriverProvider();
     resizeCanvas();
     drivers.getDriver("GraphicsDriver").init();
-    tyracornApp = TyracornScreenApp.create(BasicLoadingScreen.simpleTap("asset:packages/images.tap", "loading"), new BasicApp13());
+    tyracornApp = TyracornScreenApp.create(BasicLoadingScreen.simpleTap("asset:packages/images.tap", "loading"), new MenuScreen());
 
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('mousemove', handleMouseMove);

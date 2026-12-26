@@ -1,10 +1,10 @@
 
-const VERSION = "f193b3"; // version - need to change on every modificaiton
+const VERSION = "7b2ca6"; // version - need to change on every modificaiton
 const BASE_PATH = "/tyracorn-web-examples/pwa-test-app";
-const CACHE_NAME = "tyracorn.pwa-test-app-f193b3";
+const CACHE_NAME = "tyracorn.pwa-test-app-7b2ca6";
 
 // The static resources that the app needs to function
-const APP_STATIC_RESOURCES = ["/tyracorn-web-examples/pwa-test-app/","/tyracorn-web-examples/pwa-test-app/index.html","/tyracorn-web-examples/pwa-test-app/manifest.json","/tyracorn-web-examples/pwa-test-app/tyracorn-95bb82.js","/tyracorn-web-examples/pwa-test-app/style-2c9c1d.css","/tyracorn-web-examples/pwa-test-app/tyracorn-256.png","/tyracorn-web-examples/pwa-test-app/tyracorn-512.png","/tyracorn-web-examples/pwa-test-app/tyracorn-540x960.png","/tyracorn-web-examples/pwa-test-app/tyracorn-960x540.jpg","/tyracorn-web-examples/pwa-test-app/assets-aa0f48/content.json","/tyracorn-web-examples/pwa-test-app/assets-aa0f48/packages/content.json","/tyracorn-web-examples/pwa-test-app/assets-aa0f48/packages/images.tap","/tyracorn-web-examples/pwa-test-app/assets-aa0f48/packages/ui/buttons-controls.tap","/tyracorn-web-examples/pwa-test-app/assets-aa0f48/packages/ui/buttons.tap","/tyracorn-web-examples/pwa-test-app/assets-aa0f48/packages/ui/content.json","/tyracorn-web-examples/pwa-test-app/assets-aa0f48/packages/ui/controls.tap","/tyracorn-web-examples/pwa-test-app/assets-aa0f48/packages/ui/fonts.tap"];
+const APP_STATIC_RESOURCES = ["/tyracorn-web-examples/pwa-test-app/","/tyracorn-web-examples/pwa-test-app/index.html","/tyracorn-web-examples/pwa-test-app/manifest.json","/tyracorn-web-examples/pwa-test-app/tyracorn-db2cc0.js","/tyracorn-web-examples/pwa-test-app/style-2c9c1d.css","/tyracorn-web-examples/pwa-test-app/tyracorn-256.png","/tyracorn-web-examples/pwa-test-app/tyracorn-512.png","/tyracorn-web-examples/pwa-test-app/tyracorn-540x960.png","/tyracorn-web-examples/pwa-test-app/tyracorn-960x540.jpg","/tyracorn-web-examples/pwa-test-app/assets-aa0f48/content.json","/tyracorn-web-examples/pwa-test-app/assets-aa0f48/packages/content.json","/tyracorn-web-examples/pwa-test-app/assets-aa0f48/packages/images.tap","/tyracorn-web-examples/pwa-test-app/assets-aa0f48/packages/ui/buttons-controls.tap","/tyracorn-web-examples/pwa-test-app/assets-aa0f48/packages/ui/buttons.tap","/tyracorn-web-examples/pwa-test-app/assets-aa0f48/packages/ui/content.json","/tyracorn-web-examples/pwa-test-app/assets-aa0f48/packages/ui/controls.tap","/tyracorn-web-examples/pwa-test-app/assets-aa0f48/packages/ui/fonts.tap"];
 
 self.addEventListener("install", event => {
     // Kick out old service worker

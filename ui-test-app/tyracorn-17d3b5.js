@@ -7,8 +7,8 @@ let tyracornApp;
 let drivers;
 let appLoadingFutures;  // List<Future<?>>
 let time = 0.0;
-const basePath = "/tyracorn-web-examples/basic-app-05";
-const assetsDirName = "/null";
+const basePath = "/tyracorn-web-examples/ui-test-app";
+const assetsDirName = "/assets-aa0f48";
 const localStoragePrefix = "app.";
 let mouseDown = false;
 let mouseLastDragX = 0;
@@ -4606,6 +4606,124 @@ class WebglShadowBufferRef {
 }
 
 /**
+ * Bone data texture.
+ * <p>
+ * This is purely utility class, might be renamed, changed, or deleted without notice.
+ * Please do not use this class from outside.
+ * 
+ * @type WebglBoneTexture
+ */
+class WebglBoneTexture {
+
+    /**
+     * Texture identifier.
+     * 
+     * @type WebGLTexture
+     */
+    textureId;
+
+    /**
+     * Max bones (integer).
+     * 
+     * @type Number
+     */
+    maxBones;
+
+    /**
+     * Buffer for uploading the bones.
+     * 
+     * @type Float32Array
+     */
+    boneBuf;
+
+    /**
+     * Creates new instance.
+     */
+    constructor() {
+    }
+
+    /**
+     * Guards this object to be consistent.
+     */
+    guardInvariants() {
+        Guard.notNull(this.textureId, "textureId cannot be null");
+        Guard.positive(this.maxBones, "maxBones must be positive");
+        Guard.notNull(this.boneBuf, "boneBuf cannot be null");
+    }
+
+    /**
+     * Returns texture identifier.
+     *
+     * @return texture identifier
+     */
+    getTextureId() {
+        return this.textureId;
+    }
+
+    /**
+     * Uploads bone matrices of the pose into the bone data texture and binds it to the given texture unit.
+     * Each bone occupies one row of the texture, each texel is one matrix column.
+     * After this call the active texture unit is the given one.
+     *
+     * @param {Number} textureUnit texture unit (0 based, gl.TEXTURE0 is added internally)
+     * @param {ArmaturePose} pose armature pose
+     */
+    pushPoseToDriver(textureUnit, pose) {
+        const numBones = pose.getNumNodes();
+        if (numBones > this.maxBones) {
+            throw new Error("maximum number of bones has been exceeded: " + numBones + " > " + this.maxBones);
+        }
+        gl.activeTexture(gl.TEXTURE0 + textureUnit);
+        gl.bindTexture(gl.TEXTURE_2D, this.textureId);
+        if (numBones === 0) {
+            return;
+        }
+        for (let i = 0; i < numBones; ++i) {
+            const m = pose.getNode(i).getBoneTransform();
+            const o = i * 16;
+            // column major
+            this.boneBuf[o] = m.m00();
+            this.boneBuf[o + 1] = m.m10();
+            this.boneBuf[o + 2] = m.m20();
+            this.boneBuf[o + 3] = m.m30();
+            this.boneBuf[o + 4] = m.m01();
+            this.boneBuf[o + 5] = m.m11();
+            this.boneBuf[o + 6] = m.m21();
+            this.boneBuf[o + 7] = m.m31();
+            this.boneBuf[o + 8] = m.m02();
+            this.boneBuf[o + 9] = m.m12();
+            this.boneBuf[o + 10] = m.m22();
+            this.boneBuf[o + 11] = m.m32();
+            this.boneBuf[o + 12] = m.m03();
+            this.boneBuf[o + 13] = m.m13();
+            this.boneBuf[o + 14] = m.m23();
+            this.boneBuf[o + 15] = m.m33();
+        }
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, numBones, gl.RGBA, gl.FLOAT, this.boneBuf, 0);
+    }
+
+    toString() {
+        return "WebglBoneTexture";
+    }
+
+    /**
+     * Creates new instance.
+     *
+     * @param {WebGLTexture} textureId texture identifier
+     * @param {Numnber} maxBones maximum number of bones
+     * @return {WebglBoneTexture} created object
+     */
+    static create(textureId, maxBones) {
+        const res = new WebglBoneTexture();
+        res.textureId = textureId;
+        res.maxBones = maxBones;
+        res.boneBuf = new Float32Array(maxBones * 16);
+        res.guardInvariants();
+        return res;
+    }
+
+}
+/**
  * Web GL shader.
  * Assumes WebGL context 'gl' is available globally
  */
@@ -4962,49 +5080,6 @@ class WebglUtils {
         return shader;
     }
 
-    /**
-     * Uploads bone matrices of the pose into the bone data texture and binds it to the given texture unit.
-     * Each bone occupies one row of the texture, each texel is one matrix column.
-     * After this call the active texture unit is the given one.
-     *
-     * @param {WebGLTexture} boneTexture bone texture
-     * @param {Number} textureUnit texture unit (0 based, gl.TEXTURE0 is added internally)
-     * @param {ArmaturePose} pose armature pose
-     * @param {Float32Array} buf buffer for the data, must have length at least WebglGraphicsDriver.MAX_BONES * 16
-     */
-    static uploadBoneTexture(boneTexture, textureUnit, pose, buf) {
-        const numBones = pose.getNumNodes();
-        if (numBones > WebglGraphicsDriver.MAX_BONES) {
-            throw new Error("maximum number of bones has been exceeded: " + numBones + " > " + WebglGraphicsDriver.MAX_BONES);
-        }
-        gl.activeTexture(gl.TEXTURE0 + textureUnit);
-        gl.bindTexture(gl.TEXTURE_2D, boneTexture);
-        if (numBones === 0) {
-            return;
-        }
-        for (let i = 0; i < numBones; ++i) {
-            const m = pose.getNode(i).getBoneTransform();
-            const o = i * 16;
-            // column major
-            buf[o] = m.m00();
-            buf[o + 1] = m.m10();
-            buf[o + 2] = m.m20();
-            buf[o + 3] = m.m30();
-            buf[o + 4] = m.m01();
-            buf[o + 5] = m.m11();
-            buf[o + 6] = m.m21();
-            buf[o + 7] = m.m31();
-            buf[o + 8] = m.m02();
-            buf[o + 9] = m.m12();
-            buf[o + 10] = m.m22();
-            buf[o + 11] = m.m32();
-            buf[o + 12] = m.m03();
-            buf[o + 13] = m.m13();
-            buf[o + 14] = m.m23();
-            buf[o + 15] = m.m33();
-        }
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, numBones, gl.RGBA, gl.FLOAT, buf, 0);
-    }
 }
 /**
  * WebGL Color Renderer - JavaScript version of JoglColorRenderer
@@ -5211,10 +5286,12 @@ class WebglSceneRenderer {
      */
     static SHADOW_MAP_OFFSET = 5;
     /**
-     * Maximum number of shadow maps.
+     * Maximum number of shadow maps, each cascade counts as one.
+     * WebGL2 guarantees only 16 textures in the fragment shader. 5 of them are used by materials,
+     * so this number cannot be larger than 11.
      * This has to be synchronized with relevant shader program.
      */
-    static MAX_SHADOW_MAPS = 3;
+    static MAX_SHADOW_MAPS = 6;
     /**
      * Maximum number of directional lights.
      * This has to be synchronized with relevant shader program.
@@ -5234,7 +5311,7 @@ class WebglSceneRenderer {
      * Texture unit for the bone data texture.
      * This has to be synchronized with relevant shader program.
      */
-    static BONE_TEXTURE_OFFSET = 8;
+    static BONE_TEXTURE_OFFSET = 11;
 
     /**
      * Camera position.
@@ -5281,7 +5358,6 @@ class WebglSceneRenderer {
         this.shader = null;
         this.defaultTexture = null;
         this.boneTexture = null;
-        this.boneBuf = new Float32Array(WebglGraphicsDriver.MAX_BONES * 16);
         this.camera = null;
         this.rgbaBuf = [];
     }
@@ -5334,26 +5410,17 @@ class WebglSceneRenderer {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
         this.shader.setUniformInt("alphaTexture1", 4);
 
-        gl.activeTexture(gl.TEXTURE5);
-        gl.bindTexture(gl.TEXTURE_2D, this.defaultTexture.getTextureId());
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-        this.shader.setUniformInt("shadowTexture1", 5);
-
-        gl.activeTexture(gl.TEXTURE6);
-        gl.bindTexture(gl.TEXTURE_2D, this.defaultTexture.getTextureId());
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-        this.shader.setUniformInt("shadowTexture2", 6);
-
-        gl.activeTexture(gl.TEXTURE7);
-        gl.bindTexture(gl.TEXTURE_2D, this.defaultTexture.getTextureId());
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-        this.shader.setUniformInt("shadowTexture3", 7);
+        for (let i = 0; i < WebglSceneRenderer.MAX_SHADOW_MAPS; ++i) {
+            const unit = WebglSceneRenderer.SHADOW_MAP_OFFSET + i;
+            gl.activeTexture(gl.TEXTURE0 + unit);
+            gl.bindTexture(gl.TEXTURE_2D, this.defaultTexture.getTextureId());
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+            this.shader.setUniformInt("shadowTexture" + (i + 1), unit);
+        }
 
         gl.activeTexture(gl.TEXTURE0 + WebglSceneRenderer.BONE_TEXTURE_OFFSET);
-        gl.bindTexture(gl.TEXTURE_2D, this.boneTexture);
+        gl.bindTexture(gl.TEXTURE_2D, this.boneTexture.getTextureId());
         this.shader.setUniformInt("boneTexture", WebglSceneRenderer.BONE_TEXTURE_OFFSET);
     }
 
@@ -5381,6 +5448,20 @@ class WebglSceneRenderer {
         this.shader.setUniformMat44("projMat", this.camera.getProj());
         this.shader.setUniformVec3("viewPos", this.camera.getPos());
         this.shader.setUniformFloat("gamma", environment.getGamma());
+
+        // fog
+        const fog = environment.getFog();
+        if (fog === null || fog === undefined) {
+            this.shader.setUniformInt("fogType", 0);
+        } else {
+            this.shader.setUniformInt("fogType", this.fogTypeToInternal(fog.getType()));
+            this.shader.setUniformRgb("fogColor", fog.getColor());
+            this.shader.setUniformFloat("fogStart", fog.getStart());
+            this.shader.setUniformFloat("fogEnd", fog.getEnd());
+            this.shader.setUniformFloat("fogDensity", fog.getDensity());
+            this.shader.setUniformInt("fogSky", environment.isSkyboxFogMode() ? 1 : 0);
+            this.shader.setUniformFloat("fogSkyBlend", fog.getSkyBlend());
+        }
 
         // lightning
         let numDirLights = 0;
@@ -5437,12 +5518,8 @@ class WebglSceneRenderer {
                 this.shader.setUniformRgb(pref + "specular", light.getSpecular());
                 this.shader.setUniformInt(pref + "shadowMapIdx", numShadowMaps);
 
-                const smpref = "shadowMaps[" + numShadowMaps + "].";
-                this.shader.setUniformMat44(smpref + "lightMat", light.getShadowMap().getLightMat());
-                this.shader.setUniformInt(smpref + "pcfType", this.pcfTypeToInternal(light.getShadowMap().getPcfType()));
-                const tid = this.refProvider.getShadowBufferRef(light.getShadowMap().getShadowBuffer()).getTextureId();
-                gl.activeTexture(gl.TEXTURE0 + WebglSceneRenderer.SHADOW_MAP_OFFSET + numShadowMaps);
-                gl.bindTexture(gl.TEXTURE_2D, tid);
+                this.checkShadowMapLimit(numShadowMaps + 1);
+                this.bindShadowMap(light.getShadowMap(), 0, numShadowMaps);
                 ++numSpotLights;
                 ++numShadowMaps;
             } else if (light.isDirectionalShadowMap()) {
@@ -5452,15 +5529,15 @@ class WebglSceneRenderer {
                 this.shader.setUniformRgb(pref + "diffuse", light.getDiffuse());
                 this.shader.setUniformRgb(pref + "specular", light.getSpecular());
                 this.shader.setUniformInt(pref + "shadowMapIdx", numShadowMaps);
+                const numCascades = light.getShadowMap().getShadowBuffers().size();
+                this.shader.setUniformInt(pref + "numCascades", numCascades);
 
-                const smpref = "shadowMaps[" + numShadowMaps + "].";
-                this.shader.setUniformMat44(smpref + "lightMat", light.getShadowMap().getLightMat());
-                this.shader.setUniformInt(smpref + "pcfType", this.pcfTypeToInternal(light.getShadowMap().getPcfType()));
-                const tid = this.refProvider.getShadowBufferRef(light.getShadowMap().getShadowBuffer()).getTextureId();
-                gl.activeTexture(gl.TEXTURE0 + WebglSceneRenderer.SHADOW_MAP_OFFSET + numShadowMaps);
-                gl.bindTexture(gl.TEXTURE_2D, tid);
+                this.checkShadowMapLimit(numShadowMaps + numCascades);
+                for (let i = 0; i < numCascades; ++i) {
+                    this.bindShadowMap(light.getShadowMap(), i, numShadowMaps + i);
+                }
                 ++numDirLights;
-                ++numShadowMaps;
+                numShadowMaps += numCascades;
             } else {
                 throw "unsupported light type: " + light.getType();
             }
@@ -5696,7 +5773,7 @@ class WebglSceneRenderer {
             const frRef2 = m.getFrames().get(interpolation.endIdx());
             this.shader.setUniformFloat("t", interpolation.t());
             this.shader.setUniformInt("bonesEnabled", 1);
-            WebglUtils.uploadBoneTexture(this.boneTexture, WebglSceneRenderer.BONE_TEXTURE_OFFSET, pose, this.boneBuf);
+            this.boneTexture.pushPoseToDriver(WebglSceneRenderer.BONE_TEXTURE_OFFSET, pose);
             const vByteSize = frRef1.getVertexByteSize();
 
             gl.bindVertexArray(m.getVao());
@@ -5724,6 +5801,48 @@ class WebglSceneRenderer {
     }
 
     /**
+     * Checks that the number of shadow maps is within the limit.
+     *
+     * @param {Number} numShadowMaps number of shadow maps
+     */
+    checkShadowMapLimit(numShadowMaps) {
+        if (numShadowMaps > WebglSceneRenderer.MAX_SHADOW_MAPS) {
+            throw new Error("maximum number of shadow maps has been reached: " + WebglSceneRenderer.MAX_SHADOW_MAPS);
+        }
+    }
+
+    /**
+     * Binds single shadow buffer of the shadow map and sets relevant uniforms.
+     * After this call the active texture unit is the one with the shadow buffer.
+     *
+     * @param {ShadowMap} shadowMap shadow map
+     * @param {Number} cascadeIdx index of the shadow buffer within the shadow map
+     * @param {Number} idx index of the shadow map in the shader program
+     */
+    bindShadowMap(shadowMap, cascadeIdx, idx) {
+        const ref = this.refProvider.getShadowBufferRef(shadowMap.getShadowBuffers().get(cascadeIdx));
+        const pref = "shadowMaps[" + idx + "].";
+        this.shader.setUniformMat44(pref + "lightMat", shadowMap.getLightMat(cascadeIdx));
+        this.shader.setUniformInt(pref + "pcfType", this.pcfTypeToInternal(shadowMap.getPcfType()));
+        this.shader.setUniformFloat(pref + "texelBias", this.getTexelBias(shadowMap.getCameras().get(cascadeIdx), ref.getWidth()));
+        gl.activeTexture(gl.TEXTURE0 + WebglSceneRenderer.SHADOW_MAP_OFFSET + idx);
+        gl.bindTexture(gl.TEXTURE_2D, ref.getTextureId());
+    }
+
+    /**
+     * Returns size of the single shadow map texel, expressed in the shadow map depth units.
+     * Applicable only for orthographic cameras.
+     *
+     * @param {Camera} camera camera representing the light view
+     * @param {Number} width shadow map width in texels
+     * @returns {Number} texel size in the depth units
+     */
+    getTexelBias(camera, width) {
+        const texelSize = 2 / (camera.getProj().m00() * width);
+        return texelSize * Math.abs(camera.getProj().m22()) * 0.5;
+    }
+
+    /**
      * Returns normal matrix.
      * 
      * @param {Mat44} model model matrix
@@ -5735,6 +5854,26 @@ class WebglSceneRenderer {
                 model.m10(), model.m11(), model.m12(),
                 model.m20(), model.m21(), model.m22());
         return tl.inv().transpose();
+    }
+
+    /**
+     * Converts fog type to the internal representation.
+     * This has to be synchronized with relevant shader program.
+     * 
+     * @param {FogType} fogType fog type
+     * @returns {Number} internal fog type representation
+     */
+    fogTypeToInternal(fogType) {
+        switch (fogType) {
+            case FogType.LINEAR:
+                return 1;
+            case FogType.EXPONENTIAL:
+                return 2;
+            case FogType.EXPONENTIAL_SQUARED:
+                return 3;
+            default:
+                throw "unsupported fog type, implement me: " + fogType;
+        }
     }
 
     /**
@@ -5798,7 +5937,7 @@ class WebglShadowMapRenderer {
      * Texture unit for the bone data texture.
      * This has to be synchronized with relevant shader program.
      */
-    static BONE_TEXTURE_OFFSET = 8;
+    static BONE_TEXTURE_OFFSET = 11;
 
     /**
      * Asset bank.
@@ -5811,7 +5950,6 @@ class WebglShadowMapRenderer {
         this.refProvider = null;
         this.shader = null;
         this.boneTexture = null;
-        this.boneBuf = new Float32Array(WebglGraphicsDriver.MAX_BONES * 16);
     }
 
     /**
@@ -5846,22 +5984,22 @@ class WebglShadowMapRenderer {
 
         const light = environment.getLight();
         if (light.isSpotShadowMap()) {
-            const sbuf = this.refProvider.getShadowBufferRef(light.getShadowMap().getShadowBuffer());
+            const sbuf = this.refProvider.getShadowBufferRef(light.getShadowMap().getShadowBuffers().get(environment.getCascadeIdx()));
             gl.viewport(0, 0, sbuf.getWidth(), sbuf.getHeight());
 
             gl.bindFramebuffer(gl.FRAMEBUFFER, sbuf.getFbo());
             gl.clear(gl.DEPTH_BUFFER_BIT);
             this.shader.use();
-            this.shader.setUniformMat44("lightMat", light.getShadowMap().getLightMat());
+            this.shader.setUniformMat44("lightMat", light.getShadowMap().getLightMat(environment.getCascadeIdx()));
             this.shader.setUniformInt("boneTexture", WebglShadowMapRenderer.BONE_TEXTURE_OFFSET);
         } else if (light.isDirectionalShadowMap()) {
-            const sbuf = this.refProvider.getShadowBufferRef(light.getShadowMap().getShadowBuffer());
+            const sbuf = this.refProvider.getShadowBufferRef(light.getShadowMap().getShadowBuffers().get(environment.getCascadeIdx()));
             gl.viewport(0, 0, sbuf.getWidth(), sbuf.getHeight());
 
             gl.bindFramebuffer(gl.FRAMEBUFFER, sbuf.getFbo());
             gl.clear(gl.DEPTH_BUFFER_BIT);
             this.shader.use();
-            this.shader.setUniformMat44("lightMat", light.getShadowMap().getLightMat());
+            this.shader.setUniformMat44("lightMat", light.getShadowMap().getLightMat(environment.getCascadeIdx()));
             this.shader.setUniformInt("boneTexture", WebglShadowMapRenderer.BONE_TEXTURE_OFFSET);
         } else {
             throw "unsupported shadow light class: " + environment.getLight();
@@ -6022,7 +6160,7 @@ class WebglShadowMapRenderer {
             const frRef2 = m.getFrames().get(interpolation.endIdx());
             this.shader.setUniformFloat("t", interpolation.t());
             this.shader.setUniformInt("bonesEnabled", 1);
-            WebglUtils.uploadBoneTexture(this.boneTexture, WebglShadowMapRenderer.BONE_TEXTURE_OFFSET, pose, this.boneBuf);
+            this.boneTexture.pushPoseToDriver(WebglSceneRenderer.BONE_TEXTURE_OFFSET, pose);
             const vByteSize = frRef1.getVertexByteSize();
 
             gl.bindVertexArray(m.getVao());
@@ -6551,11 +6689,14 @@ class WebglUiRenderer {
 /**
  * Web GL Graphics Driver. This class manages shaders and renderes.
  * Assumes WebGL context 'gl' is available globally.
+ * 
+ * @type WebglGraphicsDriver
  */
 class WebglGraphicsDriver {
     /**
-     * Maximum number of bones which can be stored in the bone data texture.
-     * Bone texture has 4 columns (1 texel = 1 matrix column) and MAX_BONES rows.
+     * Maximum number of bones for skeletal animations (integer).
+     * 
+     * @type Number
      */
     static MAX_BONES = 256;
 
@@ -6572,6 +6713,12 @@ class WebglGraphicsDriver {
     spriteRectMesh = null;
     primitivesMesh = null;
     defaultTexture = null;
+
+    /**
+     * Texture for bone manipulation.
+     * 
+     * @type WebglBoneTexture
+     */
     boneTexture = null;
 
     constructor() {
@@ -6685,11 +6832,12 @@ class WebglGraphicsDriver {
             #define MAX_DIR_LIGHTS 3
             #define MAX_POINT_LIGHTS 6
             #define MAX_SPOT_LIGHTS 3
-            #define MAX_SHADOW_MAPS 3
+            #define MAX_SHADOW_MAPS 6
 
             struct ShadowMap {
-                mat4 lightMat;
+                highp mat4 lightMat;
                 int pcfType;
+                highp float texelBias;
             };
 
             layout (location=0) in vec3 position1;
@@ -6703,7 +6851,7 @@ class WebglGraphicsDriver {
             out vec3 varFragPos;
             out vec3 varNormal;
             out vec2 varTexCoord;
-            out vec4 varFragPosShadow[MAX_SHADOW_MAPS];
+            out highp vec4 varFragPosShadow[MAX_SHADOW_MAPS];
 
             uniform float t;
             uniform mat4 modelMat;
@@ -6765,7 +6913,12 @@ class WebglGraphicsDriver {
             #define MAX_DIR_LIGHTS 3
             #define MAX_POINT_LIGHTS 6
             #define MAX_SPOT_LIGHTS 3
-            #define MAX_SHADOW_MAPS 3
+            #define MAX_SHADOW_MAPS 6
+
+            #define FOG_NONE 0
+            #define FOG_LINEAR 1
+            #define FOG_EXPONENTIAL 2
+            #define FOG_EXPONENTIAL_SQUARED 3
 
             struct Material {
                 vec3 ambient;
@@ -6780,6 +6933,7 @@ class WebglGraphicsDriver {
                 vec3 diffuse;
                 vec3 specular;
                 int shadowMapIdx;
+                int numCascades;
             };
 
             struct PointLight {
@@ -6813,14 +6967,15 @@ class WebglGraphicsDriver {
             };    
 
             struct ShadowMap {
-                mat4 lightMat;
+                highp mat4 lightMat;
                 int pcfType;
+                highp float texelBias;
             };
 
             in vec3 varFragPos;
             in vec3 varNormal;
             in vec2 varTexCoord;
-            in vec4 varFragPosShadow[MAX_SHADOW_MAPS];
+            in highp vec4 varFragPosShadow[MAX_SHADOW_MAPS];
 
             out vec4 fragColor;
 
@@ -6843,9 +6998,12 @@ class WebglGraphicsDriver {
             uniform sampler2D specularTexture1;
             uniform sampler2D specularTexture2;
             uniform sampler2D alphaTexture1;
-            uniform sampler2D shadowTexture1;
-            uniform sampler2D shadowTexture2;
-            uniform sampler2D shadowTexture3;
+            uniform highp sampler2D shadowTexture1;
+            uniform highp sampler2D shadowTexture2;
+            uniform highp sampler2D shadowTexture3;
+            uniform highp sampler2D shadowTexture4;
+            uniform highp sampler2D shadowTexture5;
+            uniform highp sampler2D shadowTexture6;
 
             uniform int numDirLights;
             uniform DirLight dirLights[MAX_DIR_LIGHTS];
@@ -6857,6 +7015,14 @@ class WebglGraphicsDriver {
             uniform SpotLight spotLights[MAX_SPOT_LIGHTS];
 
             uniform float gamma;
+
+            uniform int fogType;
+            uniform vec3 fogColor;
+            uniform highp float fogStart;
+            uniform highp float fogEnd;
+            uniform highp float fogDensity;
+            uniform int fogSky;
+            uniform float fogSkyBlend;
 
             vec3 blendRgb(vec3 bottom, vec3 top, float alpha) {
                 return (1.0 - alpha) * bottom + alpha * top;
@@ -7000,15 +7166,37 @@ class WebglGraphicsDriver {
                 return (ambient + (1.0 - shadow) * (diffuse + specular));
             }
 
-            float shadowPcf(sampler2D sampler, vec2 center, int pcfType, float depth) {
+            float getSkyFogFactor(vec3 viewDir) {
+                // skybox is blended with the fog around the horizon, below horizon it is fully covered
+                if (fogSkyBlend <= 0.0) {
+                    return 0.0;
+                }
+                return 1.0 - smoothstep(0.0, fogSkyBlend, viewDir.y);
+            }
+
+            float getFogFactor(highp float dist) {
+                if (fogType == FOG_LINEAR) {
+                    return clamp((dist - fogStart) / (fogEnd - fogStart), 0.0, 1.0);
+                }
+                else if (fogType == FOG_EXPONENTIAL) {
+                    return 1.0 - clamp(exp(-fogDensity * max(0.0, dist - fogStart)), 0.0, 1.0);
+                }
+                else if (fogType == FOG_EXPONENTIAL_SQUARED) {
+                    highp float dd = fogDensity * max(0.0, dist - fogStart);
+                    return 1.0 - clamp(exp(-dd * dd), 0.0, 1.0);
+                }
+                return 0.0;
+            }
+
+            float shadowPcf(highp sampler2D sampler, highp vec2 center, int pcfType, highp float depth) {
                 if (pcfType == 0) {
-                    float pcfDepth = texture(sampler, center).r;
+                    highp float pcfDepth = texture(sampler, center).r;
                     float res = depth > pcfDepth  ? 1.0 : 0.0;
                     return res;
                 }
                 else if (pcfType == 1) {
-                    vec2 texelSize = 1.0 / vec2(textureSize(sampler, 0));
-                    float pcfDepth = 0.0;
+                    highp vec2 texelSize = 1.0 / vec2(textureSize(sampler, 0));
+                    highp float pcfDepth = 0.0;
                     float res = 0.0;
 
                     pcfDepth = texture(sampler, center + vec2(-1, -1) * texelSize).r;
@@ -7035,8 +7223,8 @@ class WebglGraphicsDriver {
                     return res / 16.0;
                 }
                 else if (pcfType == 2) {
-                    vec2 texelSize = 1.0 / vec2(textureSize(sampler, 0));
-                    float pcfDepth = 0.0;
+                    highp vec2 texelSize = 1.0 / vec2(textureSize(sampler, 0));
+                    highp float pcfDepth = 0.0;
                     float res = 0.0;
 
                     pcfDepth = texture(sampler, center + vec2(-2, -2) * texelSize).r;
@@ -7102,9 +7290,9 @@ class WebglGraphicsDriver {
                 }
             }
 
-            float shadowCalc(vec4 fragPosLightSpace, int shadowTexIdx, float bias) {
+            float shadowCalc(highp vec4 fragPosLightSpace, int shadowTexIdx, highp float bias) {
                 // perform perspective divide
-                vec3 projCoords = fragPosLightSpace.xyz / fragPosLightSpace.w;
+                highp vec3 projCoords = fragPosLightSpace.xyz / fragPosLightSpace.w;
                 // transform to [0,1] range
                 projCoords = projCoords * 0.5 + 0.5;
 
@@ -7119,8 +7307,33 @@ class WebglGraphicsDriver {
                 else if (shadowTexIdx == 2) {
                     shadow = shadowPcf(shadowTexture3, projCoords.xy, shadowMaps[2].pcfType, projCoords.z - bias);
                 }
+                else if (shadowTexIdx == 3) {
+                    shadow = shadowPcf(shadowTexture4, projCoords.xy, shadowMaps[3].pcfType, projCoords.z - bias);
+                }
+                else if (shadowTexIdx == 4) {
+                    shadow = shadowPcf(shadowTexture5, projCoords.xy, shadowMaps[4].pcfType, projCoords.z - bias);
+                }
+                else if (shadowTexIdx == 5) {
+                    shadow = shadowPcf(shadowTexture6, projCoords.xy, shadowMaps[5].pcfType, projCoords.z - bias);
+                }
 
                 return shadow;
+            }
+
+            float cascadeShadowCalc(int firstIdx, int numCascades, float cosTheta) {
+                // use the first (most detailed) cascade which covers the point, margin leaves enough space for PCF
+                for (int i = firstIdx; i < firstIdx + numCascades; ++i) {
+                    highp vec4 pos = varFragPosShadow[i];
+                    highp vec2 coords = pos.xy / pos.w * 0.5 + 0.5;
+                    if (all(greaterThan(coords, vec2(0.005))) && all(lessThan(coords, vec2(0.995)))) {
+                        // bias follows the texel size, so shadows are attached to the objects in all cascades
+                        float cosClamped = clamp(cosTheta, 0.1, 1.0);
+                        float tanTheta = sqrt(1.0 - cosClamped * cosClamped) / cosClamped;
+                        return shadowCalc(pos, i, shadowMaps[i].texelBias * (1.5 + 3.0 * tanTheta));
+                    }
+                }
+                // out of all cascades
+                return 0.0;
             }
 
             void main(void) {
@@ -7134,8 +7347,13 @@ class WebglGraphicsDriver {
                     int smidx = dirLights[i].shadowMapIdx;
                     if (smidx != -1) {
                         vec3 lightDir = normalize(-dirLights[i].dir);
-                        float bias = max(0.01 * (1.0 - dot(norm, lightDir)), 0.005);
-                        shadow = shadowCalc(varFragPosShadow[smidx], smidx, bias);
+                        if (dirLights[i].numCascades > 1) {
+                            shadow = cascadeShadowCalc(smidx, dirLights[i].numCascades, dot(norm, lightDir));
+                        }
+                        else {
+                            float bias = max(0.01 * (1.0 - dot(norm, lightDir)), 0.005);
+                            shadow = shadowCalc(varFragPosShadow[smidx], smidx, bias);
+                        }
                     }
                     fc += getDirLightImpact(dirLights[i], norm, viewDir, shadow);
                 }
@@ -7156,7 +7374,21 @@ class WebglGraphicsDriver {
                 if (alpha < 0.01) {
                     discard;
                 }
-                fragColor = vec4(pow(fc.rgb, vec3(1.0/gamma)), alpha);
+                vec3 color = pow(fc.rgb, vec3(1.0/gamma));
+                if (fogType != FOG_NONE) {
+                    // fog color is defined in the display space, therefore it is blended after gamma correction
+                    // distance is calculated in high precision to avoid overflow of the squared length on mobile devices
+                    highp vec3 fogDiff = viewPos - varFragPos;
+                    float fogFactor = 0.0;
+                    if (fogSky == 1) {
+                        fogFactor = getSkyFogFactor(normalize(-fogDiff));
+                    }
+                    else {
+                        fogFactor = getFogFactor(length(fogDiff));
+                    }
+                    color = mix(color, fogColor, fogFactor);
+                }
+                fragColor = vec4(color, alpha);
             }
 
         `;
@@ -7630,7 +7862,7 @@ class WebglGraphicsDriver {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         gl.bindTexture(gl.TEXTURE_2D, null);
-        return ptr;
+        return WebglBoneTexture.create(ptr, WebglGraphicsDriver.MAX_BONES);
     }
 
     /**
@@ -7745,7 +7977,7 @@ class WebglGraphicsDriver {
         this.disposeTextureFromGraphicCard(this.defaultTexture);
         this.defaultTexture = null;
         if (this.boneTexture !== null) {
-            gl.deleteTexture(this.boneTexture);
+            gl.deleteTexture(this.boneTexture.getTextureId());
             this.boneTexture = null;
         }
 
@@ -16019,9 +16251,9 @@ const ShadowMapPcfType = Object.freeze({
   }
 });
 class ShadowMap {
-  shadowBuffer;
+  shadowBuffers;
   pcfType;
-  camera;
+  cameras;
   constructor() {
   }
 
@@ -16030,13 +16262,19 @@ class ShadowMap {
   }
 
   guardInvaritants() {
-    Guard.notNull(this.shadowBuffer, "shadowBuffer cannot be null");
+    Guard.notNullCollection(this.shadowBuffers, "shadowBuffers cannot have null element");
     Guard.notNull(this.pcfType, "pcfType cannot be null");
-    Guard.notNull(this.camera, "camera cannot be null");
+    Guard.notNullCollection(this.cameras, "cameras cannot have null element");
+    Guard.beTrue(!this.shadowBuffers.isEmpty(), "shadowBuffers cannot be empty");
+    Guard.beTrue(this.shadowBuffers.size()==this.cameras.size(), "there must be exactly one camera for each shadow buffer");
   }
 
-  getShadowBuffer() {
-    return this.shadowBuffer;
+  isCascade() {
+    return this.shadowBuffers.size()>1;
+  }
+
+  getShadowBuffers() {
+    return this.shadowBuffers;
   }
 
   getPcfType() {
@@ -16045,19 +16283,20 @@ class ShadowMap {
 
   withPcfType(pcfType) {
     let res = new ShadowMap();
-    res.shadowBuffer = this.shadowBuffer;
+    res.shadowBuffers = this.shadowBuffers;
     res.pcfType = pcfType;
-    res.camera = this.camera;
+    res.cameras = this.cameras;
     res.guardInvaritants();
     return res;
   }
 
-  getCamera() {
-    return this.camera;
+  getCameras() {
+    return this.cameras;
   }
 
-  getLightMat() {
-    return this.camera.getProj().mul(this.camera.getView());
+  getLightMat(idx) {
+    let camera = this.cameras.get(idx);
+    return camera.getProj().mul(camera.getView());
   }
 
   hashCode() {
@@ -16073,36 +16312,45 @@ class ShadowMap {
 
   static create(shadowBuffer, pfcType, camera) {
     let res = new ShadowMap();
-    res.shadowBuffer = shadowBuffer;
+    res.shadowBuffers = Dut.immutableList(shadowBuffer);
     res.pcfType = pfcType;
-    res.camera = camera;
+    res.cameras = Dut.immutableList(camera);
     res.guardInvaritants();
     return res;
   }
 
   static createDirCircle(shadowBuffer, pos, dir, r, range) {
     let res = new ShadowMap();
-    res.shadowBuffer = shadowBuffer;
+    res.shadowBuffers = Dut.immutableList(shadowBuffer);
     res.pcfType = ShadowMapPcfType.GAUSS_55;
-    res.camera = Camera.ortho(r*2, r*2, 0, range).lookAt(pos, pos.add(dir), ShadowMap.perp(dir));
+    res.cameras = Dut.immutableList(Camera.ortho(r*2, r*2, 0, range).lookAt(pos, pos.add(dir), ShadowMap.perp(dir)));
     res.guardInvaritants();
     return res;
   }
 
   static createDir(shadowBuffer, pos, dir, up, w, h, near, far) {
     let res = new ShadowMap();
-    res.shadowBuffer = shadowBuffer;
+    res.shadowBuffers = Dut.immutableList(shadowBuffer);
     res.pcfType = ShadowMapPcfType.GAUSS_55;
-    res.camera = Camera.ortho(w, h, near, far).lookAt(pos, pos.add(dir), up);
+    res.cameras = Dut.immutableList(Camera.ortho(w, h, near, far).lookAt(pos, pos.add(dir), up));
+    res.guardInvaritants();
+    return res;
+  }
+
+  static createDirCascade(shadowBuffers, cameras) {
+    let res = new ShadowMap();
+    res.shadowBuffers = Dut.copyImmutableList(shadowBuffers);
+    res.pcfType = ShadowMapPcfType.GAUSS_55;
+    res.cameras = Dut.copyImmutableList(cameras);
     res.guardInvaritants();
     return res;
   }
 
   static createSpot(shadowBuffer, pos, dir, outTheta, near, range) {
     let res = new ShadowMap();
-    res.shadowBuffer = shadowBuffer;
+    res.shadowBuffers = Dut.immutableList(shadowBuffer);
     res.pcfType = ShadowMapPcfType.GAUSS_55;
-    res.camera = Camera.persp(outTheta*2, 1, near, range).lookAt(pos, pos.add(dir), ShadowMap.perp(dir));
+    res.cameras = Dut.immutableList(Camera.persp(outTheta*2, 1, near, range).lookAt(pos, pos.add(dir), ShadowMap.perp(dir)));
     res.guardInvaritants();
     return res;
   }
@@ -16127,6 +16375,168 @@ class ShadowMap {
 
 }
 classRegistry.ShadowMap = ShadowMap;
+const createFogType = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
+      }
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const FogType = Object.freeze({
+  LINEAR: createFogType("LINEAR"),
+  EXPONENTIAL: createFogType("EXPONENTIAL"),
+  EXPONENTIAL_SQUARED: createFogType("EXPONENTIAL_SQUARED"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
+      }
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
+class Fog {
+  static DEFAULT_SKY_BLEND = 0.25;
+  type;
+  color;
+  start;
+  end;
+  density;
+  skyBlend;
+  constructor(source) {
+    if (source!=null) {
+      this.type = source.type;
+      this.color = source.color;
+      this.start = source.start;
+      this.end = source.end;
+      this.density = source.density;
+      this.skyBlend = source.skyBlend;
+    }
+  }
+
+  getClass() {
+    return "Fog";
+  }
+
+  guardInvariants() {
+  }
+
+  getType() {
+    return this.type;
+  }
+
+  getColor() {
+    return this.color;
+  }
+
+  withColor(color) {
+    let res = new Fog(this);
+    res.color = color;
+    res.guardInvariants();
+    return res;
+  }
+
+  getStart() {
+    return this.start;
+  }
+
+  getEnd() {
+    return this.end;
+  }
+
+  getDensity() {
+    return this.density;
+  }
+
+  getSkyBlend() {
+    return this.skyBlend;
+  }
+
+  withSkyBlend(skyBlend) {
+    let res = new Fog(this);
+    res.skyBlend = skyBlend;
+    res.guardInvariants();
+    return res;
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
+  toString() {
+  }
+
+  static linear(color, start, end) {
+    let res = new Fog(null);
+    res.type = FogType.LINEAR;
+    res.color = color;
+    res.start = start;
+    res.end = end;
+    res.density = 0;
+    res.skyBlend = Fog.DEFAULT_SKY_BLEND;
+    res.guardInvariants();
+    return res;
+  }
+
+  static exponential(color, start, density) {
+    let res = new Fog(null);
+    res.type = FogType.EXPONENTIAL;
+    res.color = color;
+    res.start = start;
+    res.end = 0;
+    res.density = density;
+    res.skyBlend = Fog.DEFAULT_SKY_BLEND;
+    res.guardInvariants();
+    return res;
+  }
+
+  static exponentialSquared(color, start, density) {
+    let res = new Fog(null);
+    res.type = FogType.EXPONENTIAL_SQUARED;
+    res.color = color;
+    res.start = start;
+    res.end = 0;
+    res.density = density;
+    res.skyBlend = Fog.DEFAULT_SKY_BLEND;
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.Fog = Fog;
 class BufferId extends RefId {
   static TYPE = RefIdType.of("BUFFER_ID");
   static COLOR = BufferId.of("color");
@@ -16485,6 +16895,20 @@ class CameraFrustum {
 
   getCenter() {
     return Vec3.create((this.nearUpLeft.x()+this.nearUpRight.x()+this.nearDownLeft.x()+this.nearDownRight.x()+this.farUpLeft.x()+this.farUpRight.x()+this.farDownLeft.x()+this.farDownRight.x())/8, (this.nearUpLeft.y()+this.nearUpRight.y()+this.nearDownLeft.y()+this.nearDownRight.y()+this.farUpLeft.y()+this.farUpRight.y()+this.farDownLeft.y()+this.farDownRight.y())/8, (this.nearUpLeft.z()+this.nearUpRight.z()+this.nearDownLeft.z()+this.nearDownRight.z()+this.farUpLeft.z()+this.farUpRight.z()+this.farDownLeft.z()+this.farDownRight.z())/8);
+  }
+
+  slice(start, end) {
+    let res = new CameraFrustum();
+    res.nearUpLeft = this.nearUpLeft.interpolate(this.farUpLeft, start);
+    res.nearUpRight = this.nearUpRight.interpolate(this.farUpRight, start);
+    res.nearDownLeft = this.nearDownLeft.interpolate(this.farDownLeft, start);
+    res.nearDownRight = this.nearDownRight.interpolate(this.farDownRight, start);
+    res.farUpLeft = this.nearUpLeft.interpolate(this.farUpLeft, end);
+    res.farUpRight = this.nearUpRight.interpolate(this.farUpRight, end);
+    res.farDownLeft = this.nearDownLeft.interpolate(this.farDownLeft, end);
+    res.farDownRight = this.nearDownRight.interpolate(this.farDownRight, end);
+    res.guardInvariants();
+    return res;
   }
 
   hashCode() {
@@ -23580,6 +24004,54 @@ class Viewport {
 
 }
 classRegistry.Viewport = Viewport;
+const createFogMode = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
+      }
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const FogMode = Object.freeze({
+  NORMAL: createFogMode("NORMAL"),
+  SKYBOX: createFogMode("SKYBOX"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
+      }
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
 class BasicEnvironment {
   camera;
   constructor() {
@@ -23619,6 +24091,8 @@ classRegistry.BasicEnvironment = BasicEnvironment;
 class SceneEnvironment {
   camera;
   lights;
+  fogMode;
+  fog;
   gamma;
   constructor() {
   }
@@ -23638,6 +24112,22 @@ class SceneEnvironment {
     return this.lights;
   }
 
+  getFogMode() {
+    return this.fogMode;
+  }
+
+  isSkyboxFogMode() {
+    return this.fogMode.equals(FogMode.SKYBOX);
+  }
+
+  getFog() {
+    return this.fog;
+  }
+
+  hasFog() {
+    return this.fog!=null;
+  }
+
   getGamma() {
     return this.gamma;
   }
@@ -23653,67 +24143,34 @@ class SceneEnvironment {
   toString() {
   }
 
-  static create() {
-    if (arguments.length===2&&arguments[0] instanceof Camera&&arguments[1] instanceof ArrayList) {
-      return SceneEnvironment.create_2_Camera_List(arguments[0], arguments[1]);
-    }
-    else if (arguments.length===2&&arguments[0] instanceof Camera&&arguments[1] instanceof Light) {
-      return SceneEnvironment.create_2_Camera_Light(arguments[0], arguments[1]);
-    }
-    else if (arguments.length===3&&arguments[0] instanceof Camera&&arguments[1] instanceof Light&&arguments[2] instanceof Light) {
-      return SceneEnvironment.create_3_Camera_Light_Light(arguments[0], arguments[1], arguments[2]);
-    }
-    else if (arguments.length===4&&arguments[0] instanceof Camera&&arguments[1] instanceof Light&&arguments[2] instanceof Light&&arguments[3] instanceof Light) {
-      return SceneEnvironment.create_4_Camera_Light_Light_Light(arguments[0], arguments[1], arguments[2], arguments[3]);
-    }
-    else if (arguments.length===5&&arguments[0] instanceof Camera&&arguments[1] instanceof Light&&arguments[2] instanceof Light&&arguments[3] instanceof Light&&arguments[4] instanceof Light) {
-      return SceneEnvironment.create_5_Camera_Light_Light_Light_Light(arguments[0], arguments[1], arguments[2], arguments[3], arguments[4]);
-    }
-    else {
-      throw new Error("ambiguous overload");
-    }
-  }
-
-  static create_2_Camera_List(camera, lights) {
+  static create(camera, lights, fogMode, fog) {
     let res = new SceneEnvironment();
     res.camera = camera;
+    res.fogMode = fogMode;
+    res.fog = fog;
     res.lights = Dut.copyImmutableList(lights);
     res.gamma = 2.2;
     res.guardInvariants();
     return res;
   }
 
-  static create_2_Camera_Light(camera, light1) {
+  static createLight(camera, light) {
     let res = new SceneEnvironment();
     res.camera = camera;
-    res.lights = Dut.immutableList(light1);
+    res.fogMode = FogMode.NORMAL;
+    res.fog = null;
+    res.lights = Dut.immutableList(light);
     res.gamma = 2.2;
     res.guardInvariants();
     return res;
   }
 
-  static create_3_Camera_Light_Light(camera, light1, light2) {
+  static createLights(camera, lights) {
     let res = new SceneEnvironment();
     res.camera = camera;
-    res.lights = Dut.immutableList(light1, light2);
-    res.gamma = 2.2;
-    res.guardInvariants();
-    return res;
-  }
-
-  static create_4_Camera_Light_Light_Light(camera, light1, light2, light3) {
-    let res = new SceneEnvironment();
-    res.camera = camera;
-    res.lights = Dut.immutableList(light1, light2, light3);
-    res.gamma = 2.2;
-    res.guardInvariants();
-    return res;
-  }
-
-  static create_5_Camera_Light_Light_Light_Light(camera, light1, light2, light3, light4) {
-    let res = new SceneEnvironment();
-    res.camera = camera;
-    res.lights = Dut.immutableList(light1, light2, light3, light4);
+    res.fogMode = FogMode.NORMAL;
+    res.fog = null;
+    res.lights = Dut.copyImmutableList(lights);
     res.gamma = 2.2;
     res.guardInvariants();
     return res;
@@ -23723,6 +24180,7 @@ class SceneEnvironment {
 classRegistry.SceneEnvironment = SceneEnvironment;
 class ShadowMapEnvironment {
   light;
+  cascadeIdx;
   constructor() {
   }
 
@@ -23735,6 +24193,10 @@ class ShadowMapEnvironment {
 
   getLight() {
     return this.light;
+  }
+
+  getCascadeIdx() {
+    return this.cascadeIdx;
   }
 
   hashCode() {
@@ -23751,7 +24213,19 @@ class ShadowMapEnvironment {
   static create(light) {
     let res = new ShadowMapEnvironment();
     res.light = light;
+    res.cascadeIdx = 0;
     res.guardInvariants();
+    Guard.beTrue(!light.isShadow()||!light.getShadowMap().isCascade(), "light has a cascade shadow map, use createCascade method for each cascade");
+    return res;
+  }
+
+  static createCascade(light, cascadeIdx) {
+    let res = new ShadowMapEnvironment();
+    res.light = light;
+    res.cascadeIdx = cascadeIdx;
+    res.guardInvariants();
+    Guard.beTrue(light.isShadow(), "light must have a shadow map");
+    Guard.beTrue(cascadeIdx<light.getShadowMap().getShadowBuffers().size(), "cascadeIdx is out of range: %d", cascadeIdx);
     return res;
   }
 
@@ -29226,6 +29700,7 @@ const createDirShadowMapStrategyType = (description) => {
 const DirShadowMapStrategyType = Object.freeze({
   MANUAL: createDirShadowMapStrategyType("MANUAL"),
   FRUSTUM_FIT: createDirShadowMapStrategyType("FRUSTUM_FIT"),
+  CASCADE: createDirShadowMapStrategyType("CASCADE"),
 
   valueOf(description) {
     if (typeof description !== 'string') {
@@ -29301,6 +29776,17 @@ class DirShadowMapStrategy {
   static createFrustumFit() {
     let res = new DirShadowMapStrategy();
     res.type = DirShadowMapStrategyType.FRUSTUM_FIT;
+    res.width = 1;
+    res.height = 1;
+    res.near = 0;
+    res.far = 2;
+    res.guardInvariants();
+    return res;
+  }
+
+  static createCascade() {
+    let res = new DirShadowMapStrategy();
+    res.type = DirShadowMapStrategyType.CASCADE;
     res.width = 1;
     res.height = 1;
     res.near = 0;
@@ -30031,10 +30517,11 @@ class SkyboxComponent extends Component {
 }
 classRegistry.SkyboxComponent = SkyboxComponent;
 class WorldComponent extends Behavior {
+  boundary = Aabb3.create(-1000, -1000, -1000, 1000, 1000, 1000);
   gravity;
   drag = 0.5;
   angularDrag = 0.5;
-  boundary = Aabb3.create(-1000, -1000, -1000, 1000, 1000, 1000);
+  fog = null;
   action;
   outspaceMessage = ActorMessage.createPlain(ActorMessageType.OUTSPACE);
   constructor(key) {
@@ -30050,6 +30537,15 @@ class WorldComponent extends Behavior {
 
   move(dt, inputs) {
     this.world().actors().forEach(ActorId.ROOT, this.action);
+  }
+
+  getBoundary() {
+    return this.boundary;
+  }
+
+  setBoundary(boundary) {
+    this.boundary = boundary;
+    return this;
   }
 
   getGravity() {
@@ -30083,12 +30579,12 @@ class WorldComponent extends Behavior {
     return this;
   }
 
-  getBoundary() {
-    return this.boundary;
+  getFog() {
+    return this.fog;
   }
 
-  setBoundary(boundary) {
-    this.boundary = boundary;
+  setFog(fog) {
+    this.fog = fog;
     return this;
   }
 
@@ -30122,10 +30618,11 @@ class WorldComponent extends Behavior {
 
   static create(key) {
     let res = new WorldComponent(key);
+    res.boundary = Aabb3.create(-1000, -1000, -1000, 1000, 1000, 1000);
     res.gravity = Vec3.create(0, -9.81, 0);
     res.drag = 0.5;
     res.angularDrag = 0.5;
-    res.boundary = Aabb3.create(-1000, -1000, -1000, 1000, 1000, 1000);
+    res.fog = null;
     res.guardInvariants();
     res.action = res.createActorAction();
     return res;
@@ -37404,6 +37901,9 @@ class World {
 classRegistry.World = World;
 class RigidBodyWorld extends World {
   static AMBIENT_LIGHTS = Dut.immutableList(Light.directional(LightColor.AMBIENT_WHITE, Vec3.DOWN));
+  static MAX_SHADOW_MAPS = 6;
+  static NUM_CASCADES = 3;
+  static CASCADE_SPLIT_LAMBDA = 0.75;
   assetManager;
   gDriver;
   audioMixer;
@@ -37415,6 +37915,7 @@ class RigidBodyWorld extends World {
   solver;
   timeStep;
   shadowBuffersIds;
+  shadowMapSize;
   modelAabbs;
   cumDt = 0;
   constructor() {
@@ -37430,7 +37931,9 @@ class RigidBodyWorld extends World {
 
   destroy(drivers) {
     for (let id of this.shadowBuffersIds) {
-      this.assetManager.remove(id);
+      if (this.assetManager.containsKey(id)) {
+        this.assetManager.remove(id);
+      }
     }
     this.shadowBuffersIds = null;
   }
@@ -37460,29 +37963,33 @@ class RigidBodyWorld extends World {
     let cameras = this.getCameras(this.actorTree);
     let models = this.getRenderables(this.actorTree);
     let skyboxes = this.getSkyboxes(this.actorTree);
+    let fog = this.getFog(this.actorTree);
     let worldAabb = this.collisionManager.getWorldAabb();
     for (let cidx = 0; cidx<cameras.size(); ++cidx) {
       this.gDriver.clearBuffers(BufferId.DEPTH);
       let camera = cameras.get(cidx).getCamera();
       let cameraFrustum = CameraFrustum.calculate(camera);
       let skyboxCamera = cameras.get(cidx).getSkyboxCamera();
-      let lights = this.getLights(cameraFrustum, worldAabb, this.actorTree);
+      let lights = this.getLights(camera, cameraFrustum, worldAabb, this.actorTree);
       let shadowlessLights = this.getShadowlessLights(lights);
       for (let lidx = 0; lidx<lights.size(); ++lidx) {
         let light = lights.get(lidx);
         if (light.isShadow()) {
-          let rndr = this.gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.create(light));
-          for (let r of models) {
-            if (r.isCastShadows()) {
-              rndr.render(r.getModel(), r.getInterpolation(), r.getPose(), r.getGlobalMat());
+          let numCascades = light.getShadowMap().getShadowBuffers().size();
+          for (let csidx = 0; csidx<numCascades; ++csidx) {
+            let rndr = this.gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.createCascade(light, csidx));
+            for (let r of models) {
+              if (r.isCastShadows()) {
+                rndr.render(r.getModel(), r.getInterpolation(), r.getPose(), r.getGlobalMat());
+              }
             }
+            rndr.end();
           }
-          rndr.end();
         }
       }
       if (!skyboxes.isEmpty()) {
         this.gDriver.clearBuffers(BufferId.DEPTH);
-        let scn = this.gDriver.startRenderer("SceneRenderer", SceneEnvironment.create(skyboxCamera, RigidBodyWorld.AMBIENT_LIGHTS));
+        let scn = this.gDriver.startRenderer("SceneRenderer", SceneEnvironment.create(skyboxCamera, RigidBodyWorld.AMBIENT_LIGHTS, FogMode.SKYBOX, fog));
         for (let sb of skyboxes) {
           if (sb.isVisible()) {
             scn.render(sb.getModel(), Interpolation.ZERO, ArmaturePose.EMPTY, sb.getGlobalMat());
@@ -37492,14 +37999,14 @@ class RigidBodyWorld extends World {
       }
       this.gDriver.clearBuffers(BufferId.DEPTH);
       let scn = null;
-      scn = this.gDriver.startRenderer("SceneRenderer", SceneEnvironment.create(camera, lights));
+      scn = this.gDriver.startRenderer("SceneRenderer", SceneEnvironment.create(camera, lights, FogMode.NORMAL, fog));
       for (let r of models) {
         if (r.isVisible()&&r.isReceiveShadows()) {
           scn.render(r.getModel(), r.getInterpolation(), r.getPose(), r.getGlobalMat());
         }
       }
       scn.end();
-      scn = this.gDriver.startRenderer("SceneRenderer", SceneEnvironment.create(camera, shadowlessLights));
+      scn = this.gDriver.startRenderer("SceneRenderer", SceneEnvironment.create(camera, shadowlessLights, FogMode.NORMAL, fog));
       for (let r of models) {
         if (r.isVisible()&&!r.isReceiveShadows()) {
           scn.render(r.getModel(), r.getInterpolation(), r.getPose(), r.getGlobalMat());
@@ -37557,7 +38064,7 @@ class RigidBodyWorld extends World {
     return res;
   }
 
-  getLights(cameraFrustum, worldAabb, actors) {
+  getLights(camera, cameraFrustum, worldAabb, actors) {
     let sbidx = new ArrayList();
     sbidx.add(0);
     let res = new ArrayList();
@@ -37576,17 +38083,21 @@ class RigidBodyWorld extends World {
         let lookAt = tc.toGlobal(Vec3.BACKWARD);
         let dir = lookAt.subAndNormalize(pos);
         if (lcmp.isShadow()) {
-          let sb = this.shadowBuffersIds.get(sbidx.get(0));
-          sbidx.set(0, sbidx.get(0)+1);
           let str = lcmp.getDirShadowMapStrategy();
+          let numBuffers = str.getType().equals(DirShadowMapStrategyType.CASCADE)?RigidBodyWorld.NUM_CASCADES:1;
+          let sbs = this.allocateShadowBuffers(sbidx.get(0), numBuffers);
+          sbidx.set(0, sbidx.get(0)+numBuffers);
           let smap = null;
           if (str.getType().equals(DirShadowMapStrategyType.MANUAL)) {
             let up = tc.toGlobal(Vec3.UP).sub(pos);
-            smap = ShadowMap.createDir(sb, pos, dir, up, str.getWidth(), str.getHeight(), str.getNear(), str.getFar());
+            smap = ShadowMap.createDir(sbs.get(0), pos, dir, up, str.getWidth(), str.getHeight(), str.getNear(), str.getFar());
           }
           else if (str.getType().equals(DirShadowMapStrategyType.FRUSTUM_FIT)) {
             let lightCamera = this.calculateDirLightShadowMapCamera(cameraFrustum, dir, worldAabb, 1, 1, 1);
-            smap = ShadowMap.create(sb, ShadowMapPcfType.GAUSS_55, lightCamera);
+            smap = ShadowMap.create(sbs.get(0), ShadowMapPcfType.GAUSS_55, lightCamera);
+          }
+          else if (str.getType().equals(DirShadowMapStrategyType.CASCADE)) {
+            smap = ShadowMap.createDirCascade(sbs, this.calculateCascadeCameras(camera, cameraFrustum, dir, worldAabb));
           }
           else {
             throw new Error("unsupported strategy for dir light shadow map: "+str.getType().toString());
@@ -37608,6 +38119,24 @@ class RigidBodyWorld extends World {
     return res;
   }
 
+  allocateShadowBuffers(startIdx, count) {
+    Guard.beTrue(startIdx+count<=this.shadowBuffersIds.size(), "maximum number of shadow maps has been reached (each cascade counts as one): %d", this.shadowBuffersIds.size());
+    let res = new ArrayList();
+    let allocated = false;
+    for (let i = startIdx; i<startIdx+count; ++i) {
+      let id = this.shadowBuffersIds.get(i);
+      if (!this.assetManager.containsKey(id)) {
+        this.assetManager.put(id, ShadowBuffer.create(this.shadowMapSize, this.shadowMapSize));
+        allocated = true;
+      }
+      res.add(id);
+    }
+    if (allocated) {
+      this.assetManager.syncToDrivers();
+    }
+    return res;
+  }
+
   getShadowlessLights(lights) {
     let res = new ArrayList();
     for (let i = 0; i<lights.size(); ++i) {
@@ -37620,6 +38149,28 @@ class RigidBodyWorld extends World {
       }
     }
     return res;
+  }
+
+  getFog(actors) {
+    let res = new ArrayList();
+    actors.forEach(ActorId.ROOT, (actor) => {
+  if (!res.isEmpty()) {
+    return ;
+  }
+  let cmps = actor.getComponents();
+  for (let i = 0; i<cmps.size(); ++i) {
+    let cmp = cmps.get(i);
+    if (cmp instanceof WorldComponent) {
+      let wcmp = cmp;
+      let fog = wcmp.getFog();
+      if (fog!=null) {
+        res.add(fog);
+        return ;
+      }
+    }
+  }
+});
+    return res.isEmpty()?null:res.get(0);
   }
 
   getRenderables(actors) {
@@ -37681,6 +38232,48 @@ class RigidBodyWorld extends World {
     return Camera.ortho(lightRadius*2+radiusPadding, lightRadius*2+radiusPadding, 0, projMax-projMin+nearPadding+farPadding).lookAt(frustumCenter.addScaled(lightDir, projMin-nearPadding), frustumCenter, this.perp(lightDir));
   }
 
+  calculateCascadeCameras(camera, viewFrustum, lightDir, worldAabb) {
+    let near = camera.getNear();
+    let far = camera.getFar();
+    let logNear = FMath.max(near, far*0.001);
+    let res = new ArrayList();
+    let start = 0;
+    for (let i = 1; i<=RigidBodyWorld.NUM_CASCADES; ++i) {
+      let p = i/RigidBodyWorld.NUM_CASCADES;
+      let logDist = logNear*FMath.pow(far/logNear, p);
+      let uniDist = near+(far-near)*p;
+      let dist = RigidBodyWorld.CASCADE_SPLIT_LAMBDA*logDist+(1-RigidBodyWorld.CASCADE_SPLIT_LAMBDA)*uniDist;
+      let end = i==RigidBodyWorld.NUM_CASCADES?1:(dist-near)/(far-near);
+      res.add(this.calculateCascadeCamera(viewFrustum.slice(start, end), lightDir, worldAabb));
+      start = end;
+    }
+    return res;
+  }
+
+  calculateCascadeCamera(slice, lightDir, worldAabb) {
+    let center = slice.getCenter();
+    let radius = center.dist(slice.getNearUpLeft());
+    radius = FMath.max(radius, center.dist(slice.getNearUpRight()));
+    radius = FMath.max(radius, center.dist(slice.getNearDownLeft()));
+    radius = FMath.max(radius, center.dist(slice.getNearDownRight()));
+    radius = FMath.max(radius, center.dist(slice.getFarUpLeft()));
+    radius = FMath.max(radius, center.dist(slice.getFarUpRight()));
+    radius = FMath.max(radius, center.dist(slice.getFarDownLeft()));
+    radius = FMath.max(radius, center.dist(slice.getFarDownRight()));
+    radius = (FMath.floor(radius*16)+1)/16;
+    let size = radius*2.04;
+    let texelSize = size/this.shadowMapSize;
+    let up = this.perp(lightDir);
+    let side = lightDir.crossAndNormalize(up);
+    let sideDist = center.dot(side);
+    let upDist = center.dot(up);
+    center = center.addScaled(side, FMath.floor(sideDist/texelSize)*texelSize-sideDist);
+    center = center.addScaled(up, FMath.floor(upDist/texelSize)*texelSize-upDist);
+    let worldStart = this.getLineProjectFactor(center, lightDir, lightDir.x()>0?worldAabb.min().x():worldAabb.max().x(), lightDir.y()>0?worldAabb.min().y():worldAabb.max().y(), lightDir.z()>0?worldAabb.min().z():worldAabb.max().z());
+    let start = FMath.min(worldStart, -radius)-1;
+    return Camera.ortho(size, size, 0, radius+1-start).lookAt(center.addScaled(lightDir, start), center.addScaled(lightDir, start+1), up);
+  }
+
   perp(v) {
     v = v.normalize();
     let h1 = Vec3.RIGHT.cross(v);
@@ -37740,14 +38333,12 @@ class RigidBodyWorld extends World {
     res.solver = SequentialSolver.create(res.timeStep);
     res.gDriver = drivers.getDriver("GraphicsDriver");
     res.audioMixer = drivers.getDriver("AudioDriver").getMixer();
-    let shadow1 = ShadowBufferId.of("physicsWorld.shadow1");
-    let shadow2 = ShadowBufferId.of("physicsWorld.shadow2");
-    let shadow3 = ShadowBufferId.of("physicsWorld.shadow3");
-    let shadowMapSize = res.gDriver.getProfile().getMaxShadowMapSize();
-    res.assetManager.put(shadow1, ShadowBuffer.create(shadowMapSize, shadowMapSize));
-    res.assetManager.put(shadow2, ShadowBuffer.create(shadowMapSize, shadowMapSize));
-    res.assetManager.put(shadow3, ShadowBuffer.create(shadowMapSize, shadowMapSize));
-    res.shadowBuffersIds = Dut.immutableList(shadow1, shadow2, shadow3);
+    res.shadowMapSize = res.gDriver.getProfile().getMaxShadowMapSize();
+    let sbids = new ArrayList();
+    for (let i = 1; i<=RigidBodyWorld.MAX_SHADOW_MAPS; ++i) {
+      sbids.add(ShadowBufferId.of("physicsWorld.shadow"+i));
+    }
+    res.shadowBuffersIds = Dut.copyImmutableList(sbids);
     res.modelAabbs = ModelAabbs.calculateAllModelAabbs(res.assetManager);
     res.guardInvariants();
     return res;
@@ -38272,199 +38863,218 @@ classRegistry.Scene = Scene;
 // Transslates app specific code
 // -------------------------------------
 
-class BoxMeshFactory {
+class ObjectWrapper {
+  object;
   constructor() {
   }
 
   getClass() {
-    return "BoxMeshFactory";
+    return "ObjectWrapper";
   }
 
-  static rgbBox() {
-    if (arguments.length===4&&arguments[0] instanceof Rgb&&arguments[1] instanceof Rgb&&arguments[2] instanceof Rgb&&arguments[3] instanceof Rgb) {
-      return BoxMeshFactory.rgbBox_4_Rgb_Rgb_Rgb_Rgb(arguments[0], arguments[1], arguments[2], arguments[3]);
-    }
-    else if (arguments.length===3&& typeof arguments[0]==="number"&& typeof arguments[1]==="number"&& typeof arguments[2]==="number") {
-      return BoxMeshFactory.rgbBox_3_number_number_number(arguments[0], arguments[1], arguments[2]);
-    }
-    else {
-      throw new Error("ambiguous overload");
-    }
+  getObject() {
+    return this.object;
   }
 
-  static rgbBox_4_Rgb_Rgb_Rgb_Rgb(c1, c2, c3, c4) {
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.create(Dut.immutableList(VertexAttr.POS3, VertexAttr.RGB), Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b()))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
-    return res;
+  setObject(object) {
+    this.object = object;
   }
 
-  static rgbBox_3_number_number_number(r, g, b) {
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.create(Dut.immutableList(VertexAttr.POS3, VertexAttr.RGB), Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(0.5, 0.5, 0.5, r, g, b))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
-    return res;
+  toString() {
   }
 
-  static rgbaBox(c1, c2, c3, c4, a) {
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.create(Dut.immutableList(VertexAttr.POS3, VertexAttr.RGBA), Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b(), a))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
-    return res;
-  }
-
-  static fabricBox() {
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.fabric(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 1, 0), Vertex.floatValues(0.5, 0.5, -0.5, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, -1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, -1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, 0.5, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, -1, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, -1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 1, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 1, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, 1, 0, 0), Vertex.floatValues(0.5, 0.5, 0.5, 1, 0, 0))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
-    return res;
-  }
-
-  static modelBox() {
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, -1, 0, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, -1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, 1, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, 1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, -1, 0, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, -1, 0, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, -0.5, -1, 0, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, -1, 0, 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 1, 0, 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, 1, 0, 0, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, 1, 0, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 1, 0, 0, 1, 1))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
-    return res;
-  }
-
-  static modelSkybox() {
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, 1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, 1, 0, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, 1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, 1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, -1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, -1, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, -1, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, -1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, 1, 0, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 1, 0, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, -0.5, 1, 0, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 1, 0, 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, -1, 0, 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, -1, 0, 0, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, -1, 0, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, -1, 0, 0, 1, 1))), Dut.list(UnpackedMeshFace.triangle(0, 2, 1), UnpackedMeshFace.triangle(0, 3, 2), UnpackedMeshFace.triangle(4, 6, 5), UnpackedMeshFace.triangle(4, 7, 6), UnpackedMeshFace.triangle(8, 10, 9), UnpackedMeshFace.triangle(8, 11, 10), UnpackedMeshFace.triangle(12, 14, 13), UnpackedMeshFace.triangle(12, 15, 14), UnpackedMeshFace.triangle(16, 18, 17), UnpackedMeshFace.triangle(16, 19, 18), UnpackedMeshFace.triangle(20, 22, 21), UnpackedMeshFace.triangle(20, 23, 22))).toMesh();
-    return res;
-  }
-
-  static modelBoxDeformed1() {
-    let en = Vec2.create(1, -1).normalize();
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(1.0, 0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(1.0, 0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, -1, 0, 1), Vertex.floatValues(1.0, 0.5, -0.5, 0, 0, -1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1, 1, 0), Vertex.floatValues(1.0, 0.5, 0.5, 0, 0, 1, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, 1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, -1, 0, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, -1, 0, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, -0.5, -1, 0, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, -1, 0, 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, en.x(), en.y(), 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, en.x(), en.y(), 0, 0, 0), Vertex.floatValues(1.0, 0.5, -0.5, en.x(), en.y(), 0, 1, 0), Vertex.floatValues(1.0, 0.5, 0.5, en.x(), en.y(), 0, 1, 1))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
-    return res;
-  }
-
-  static modelBoxDeformed2() {
-    let en = Vec2.create(-1, -1).normalize();
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(-1.0, 0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(-1.0, 0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1, 0, 0), Vertex.floatValues(-1.0, 0.5, -0.5, 0, 0, -1, 0, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, -1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, 1, 1, 1), Vertex.floatValues(-1.0, 0.5, 0.5, 0, 0, 1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, en.x(), en.y(), 0, 0, 1), Vertex.floatValues(-1.0, 0.5, 0.5, en.x(), en.y(), 0, 1, 1), Vertex.floatValues(-1.0, 0.5, -0.5, en.x(), en.y(), 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, en.x(), en.y(), 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 1, 0, 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, 1, 0, 0, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, 1, 0, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 1, 0, 0, 1, 1))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
+  static create(object) {
+    let res = new ObjectWrapper();
+    res.object = object;
     return res;
   }
 
 }
-classRegistry.BoxMeshFactory = BoxMeshFactory;
-class BasicApp05 extends TyracornApp {
-  box = MeshId.of("box");
-  whiteBox = MeshId.of("white-box");
-  shadow1 = ShadowBufferId.of("shadow1");
-  shadow2 = ShadowBufferId.of("shadow2");
-  shadow3 = ShadowBufferId.of("shadow3");
-  time = 0;
+classRegistry.ObjectWrapper = ObjectWrapper;
+class UiTestApp extends TyracornScreen {
+  ui;
   constructor() {
     super();
   }
 
   getClass() {
-    return "BasicApp05";
+    return "UiTestApp";
   }
 
-  move(drivers, dt) {
-    let dirLightEnabled = true;
-    let spotLight1Enabled = true;
-    let spotLight2Enabled = true;
-    this.time = this.time+dt;
+  move(drivers, screenManager, dt) {
     let gDriver = drivers.getDriver("GraphicsDriver");
-    let aspect = gDriver.getScreenViewport().getAspect();
-    let fovy = aspect>=1?FMath.toRadians(60):FMath.toRadians(90);
-    let m = 2*FMath.sin(this.time/3);
-    let cam = Camera.persp(fovy, aspect, 0.1, 1000.0).lookAt(Vec3.create(m, 2, 7), Vec3.create(0.0, 0.0, 0.0), Vec3.create(0, 1, 0));
-    let dirLightColor = LightColor.create(Rgb.gray(0.4), Rgb.gray(0.6), Rgb.gray(0.6));
-    let dirLightDir = Vec3.create(0.2*FMath.cos(this.time/4), -1, 0.4).normalize();
-    let dirLightPos = Vec3.create(0, 5, 0);
-    let dirLightShadowMap = ShadowMap.createDirCircle(this.shadow1, dirLightPos, dirLightDir, 20, 10);
-    let dirLight = Light.directional(dirLightColor, dirLightDir, dirLightShadowMap);
-    let spotLight1Pos = Vec3.create(0, 2, 0);
-    let spotLight1Dir = Vec3.create(0.4+m, -1, -0.2).normalize();
-    let spotLight1Color = LightColor.create(Rgb.BLACK, Rgb.WHITE, Rgb.WHITE);
-    let spotLight1Cone = LightCone.create(FMath.PI/9, FMath.PI/6);
-    let spotLight1ShadowMap = ShadowMap.createSpot(this.shadow2, spotLight1Pos, spotLight1Dir, spotLight1Cone.getOutTheta(), 1, 8);
-    let spotLight1 = Light.spotQuadratic(spotLight1Color, spotLight1Pos, spotLight1Dir, 8, spotLight1Cone, spotLight1ShadowMap);
-    let spotLight2Pos = Vec3.create(0, 2, 0);
-    let spotLight2Dir = Vec3.create(0.4, -1, -0.2+m/2).normalize();
-    let spotLight2Color = LightColor.create(Rgb.BLACK, Rgb.WHITE, Rgb.WHITE);
-    let spotLight2Cone = LightCone.create(FMath.PI/9, FMath.PI/6);
-    let spotLight2ShadowMap = ShadowMap.createSpot(this.shadow3, spotLight2Pos, spotLight2Dir, spotLight2Cone.getOutTheta(), 1, 8);
-    let spotLight2 = Light.spotQuadratic(spotLight2Color, spotLight2Pos, spotLight2Dir, 8, spotLight2Cone, spotLight2ShadowMap);
-    let smapRndr = null;
-    if (dirLightEnabled) {
-      smapRndr = gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.create(dirLight));
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, -1, 0).mul(Mat44.scale(20, 1, 20)), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(-3, 0, 3), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, 0, 3), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(3, 0, 3), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(-3, 0, 0), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, 0, 0), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(3, 0, 0), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(-3, 0, -3), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, 0, -3), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(3, 0, -3), Material.BLACK);
-      smapRndr.end();
-    }
-    if (spotLight1Enabled) {
-      smapRndr = gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.create(spotLight1));
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, -1, 0).mul(Mat44.scale(20, 1, 20)), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(-3, 0, 3), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, 0, 3), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(3, 0, 3), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(-3, 0, 0), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, 0, 0), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(3, 0, 0), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(-3, 0, -3), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, 0, -3), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(3, 0, -3), Material.BLACK);
-      smapRndr.end();
-    }
-    if (spotLight2Enabled) {
-      smapRndr = gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.create(spotLight2));
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, -1, 0).mul(Mat44.scale(20, 1, 20)), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(-3, 0, 3), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, 0, 3), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(3, 0, 3), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(-3, 0, 0), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, 0, 0), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(3, 0, 0), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(-3, 0, -3), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, 0, -3), Material.BLACK);
-      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(3, 0, -3), Material.BLACK);
-      smapRndr.end();
-    }
     gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
-    let lights = new ArrayList();
-    if (dirLightEnabled) {
-      lights.add(dirLight);
-    }
-    if (spotLight1Enabled) {
-      lights.add(spotLight1);
-    }
-    if (spotLight2Enabled) {
-      lights.add(spotLight2);
-    }
-    let objRnderer = gDriver.startRenderer("SceneRenderer", SceneEnvironment.create(cam, lights));
-    objRnderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, -1, 0).mul(Mat44.scale(20, 1, 20)), Material.WHITE_PLASTIC.withAmbient(Rgb.gray(0.3)));
-    objRnderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(-3, 0, 3), Material.GOLD);
-    objRnderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, 0, 3), Material.SILVER);
-    objRnderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(3, 0, 3), Material.COPPER);
-    objRnderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(-3, 0, 0), Material.GOLD);
-    objRnderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, 0, 0), Material.SILVER);
-    objRnderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(3, 0, 0), Material.COPPER);
-    objRnderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(-3, 0, -3), Material.GOLD);
-    objRnderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, 0, -3), Material.SILVER);
-    objRnderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(3, 0, -3), Material.WHITE_PLASTIC);
-    objRnderer.end();
-    let crndr = gDriver.startRenderer("ColorRenderer", BasicEnvironment.create(cam));
-    crndr.render(this.whiteBox, Interpolation.ZERO, Mat44.trans(spotLight1.getPos()).mul(Mat44.scale(0.05)));
-    crndr.render(this.whiteBox, Interpolation.ZERO, Mat44.trans(spotLight2.getPos()).mul(Mat44.scale(0.05)));
-    crndr.end();
+    this.ui.move(dt);
+    gDriver.clearBuffers(BufferId.DEPTH);
+    let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    uiRenderer.render(this.ui);
+    uiRenderer.end();
   }
 
-  init(drivers, properties) {
+  load(drivers, screenManager, properties) {
+    let res = new ArrayList();
     let assets = drivers.getDriver("AssetManager");
-    assets.put(this.box, BoxMeshFactory.fabricBox());
-    assets.put(this.whiteBox, BoxMeshFactory.rgbBox(1, 1, 1));
-    assets.put(this.shadow1, ShadowBuffer.create(4096, 4096));
-    assets.put(this.shadow2, ShadowBuffer.create(4096, 4096));
-    assets.put(this.shadow3, ShadowBuffer.create(4096, 4096));
-    return Collections.emptyList();
+    res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
+    return res;
   }
 
-  close(drivers) {
+  init(drivers, screenManager, properties) {
+    let platform = drivers.getPlatform();
+    let assets = drivers.getDriver("AssetManager");
+    Fonts.prepareScaledFonts(assets, Dut.set(10, 12, 14, 16, 18, 20, 22, 24, 26, 28));
+    this.ui = StretchUi.create(UiSizeFncs.scale(0.7));
+    let tabs = TabContainer.create().setRegionFnc(UiRegionFncs.fullFromTop(50));
+    this.ui.addComponent(tabs);
+    let navbar = TabNavbar.create().setTabContainer(tabs).setRegionFnc(UiRegionFncs.fullTop(50)).addTextTabLink("Labels").addTextTabLink("Buttons").addTextTabLink("Selects").addTextTabLink("Inputs").addTextTabLink("Randoms");
+    this.ui.addComponent(navbar);
+    let labelsTab = Tab.create();
+    tabs.addTab(labelsTab);
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(10, 10)).setText("Example of H1 text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.H2).setPosFnc(UiPosFncs.leftTop(10, 50)).setText("Example of H2 text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.H3).setPosFnc(UiPosFncs.leftTop(10, 90)).setText("Example of H3 text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.XL).setPosFnc(UiPosFncs.leftTop(10, 130)).setText("Example of extra-large regular text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.L).setPosFnc(UiPosFncs.leftTop(10, 160)).setText("Example of large regular text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(10, 190)).setText("Example of regular text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.S).setPosFnc(UiPosFncs.leftTop(10, 220)).setText("Example of small regular text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.XS).setPosFnc(UiPosFncs.leftTop(10, 250)).setText("Example of extra-small regular text").setAlignment(TextAlignment.LEFT_TOP));
+    let butonsTab = Tab.create();
+    tabs.addTab(butonsTab);
+    butonsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(10, 10)).setText("Regular buttons").setAlignment(TextAlignment.LEFT_TOP));
+    butonsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(10, 40)).setText("Press by Q, H, G or Ctrl + E").setAlignment(TextAlignment.LEFT_TOP));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 70, 20, 20)).addTrait(UiComponentTrait.XS).setText("XS").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Q")).addOnClickAction((evt) => {
+  platform.logInfo("XS button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(40, 70, 20, 20)).addTrait(UiComponentTrait.HAMBURGER).setText("").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("H")).addOnClickAction((evt) => {
+  platform.logInfo("Hamburger button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(70, 70, 20, 20)).addTrait(UiComponentTrait.CROSS).setText("").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("G")).addOnClickAction((evt) => {
+  platform.logInfo("Cross button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 100, 50, 20)).addTrait(UiComponentTrait.S).setText("Small").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Q")).addOnClickAction((evt) => {
+  platform.logInfo("S button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 130, 100, 20)).setText("Medium").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Q")).addOnClickAction((evt) => {
+  platform.logInfo("M button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 160, 150, 20)).addTrait(UiComponentTrait.L).setText("Large").setKeyCodeMatchers(Dut.list(KeyCodeMatchers.control(), KeyCodeMatchers.upperCharacter("E"))).addOnClickAction((evt) => {
+  platform.logInfo("L button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 190, 200, 20)).addTrait(UiComponentTrait.XL).setText("Extra Large").setKeyCodeMatchers(Dut.list(KeyCodeMatchers.control(), KeyCodeMatchers.upperCharacter("E"))).addOnClickAction((evt) => {
+  platform.logInfo("XL button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 220, 100, 20)).setText("Disabled").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Q")).setDisabled(true).addOnClickAction((evt) => {
+  platform.logInfo("Disabled button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(120, 220, 20, 20)).addTrait(UiComponentTrait.HAMBURGER).setText("").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("H")).setDisabled(true).addOnClickAction((evt) => {
+  platform.logInfo("Disabled hamburger button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(150, 220, 20, 20)).addTrait(UiComponentTrait.CROSS).setText("").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("G")).setDisabled(true).addOnClickAction((evt) => {
+  platform.logInfo("Disabled cross button - click");
+}));
+    butonsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(230, 10)).setText("Toggle buttons").setAlignment(TextAlignment.LEFT_TOP));
+    butonsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(230, 40)).setText("Toggle by Z or Shift + X").setAlignment(TextAlignment.LEFT_TOP));
+    butonsTab.addComponent(ToggleButton.create().setRegionFnc(UiRegionFncs.leftTop(230, 70, 20, 20)).addTrait(UiComponentTrait.XS).setText("XS").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Z")).addOnToggleAction((evt) => {
+  platform.logInfo("XS toggle button - toggled");
+}));
+    butonsTab.addComponent(ToggleButton.create().setRegionFnc(UiRegionFncs.leftTop(230, 100, 50, 20)).addTrait(UiComponentTrait.S).setText("Small").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Z")).addOnToggleAction((evt) => {
+  platform.logInfo("S toggle button - toggled");
+}));
+    butonsTab.addComponent(ToggleButton.create().setRegionFnc(UiRegionFncs.leftTop(230, 130, 100, 20)).setText("Medium").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Z")).addOnToggleAction((evt) => {
+  platform.logInfo("M toggle button - toggled");
+}));
+    butonsTab.addComponent(ToggleButton.create().setRegionFnc(UiRegionFncs.leftTop(230, 160, 150, 20)).addTrait(UiComponentTrait.L).setText("Large").setKeyCodeMatchers(Dut.list(KeyCodeMatchers.shift(), KeyCodeMatchers.upperCharacter("X"))).addOnToggleAction((evt) => {
+  platform.logInfo("L toggle button - toggled");
+}));
+    butonsTab.addComponent(ToggleButton.create().setRegionFnc(UiRegionFncs.leftTop(230, 190, 200, 20)).addTrait(UiComponentTrait.XL).setText("Extra Large").setKeyCodeMatchers(Dut.list(KeyCodeMatchers.shift(), KeyCodeMatchers.upperCharacter("X"))).addOnToggleAction((evt) => {
+  platform.logInfo("XL toggle button - toggled");
+}));
+    butonsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(450, 10)).setText("Joystick").setAlignment(TextAlignment.LEFT_TOP));
+    butonsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(450, 40)).setText("Control by arrows or WSAD").setAlignment(TextAlignment.LEFT_TOP));
+    butonsTab.addComponent(Joystick.create().setRegionFnc(UiRegionFncs.leftTop(450, 70, 80, 80)).setKeyCodeMatchers(KeyCodeMatchers.arrowUpOrW(), KeyCodeMatchers.arrowDownOrS(), KeyCodeMatchers.arrowLeftOrA(), KeyCodeMatchers.arrowRightOrD()));
+    butonsTab.addComponent(Joystick.create().addTrait(UiComponentTrait.SQUARE).setRegionFnc(UiRegionFncs.leftTop(450, 160, 80, 80)).setCircle(false).setKeyCodeMatchers(KeyCodeMatchers.arrowUpOrW(), KeyCodeMatchers.arrowDownOrS(), KeyCodeMatchers.arrowLeftOrA(), KeyCodeMatchers.arrowRightOrD()));
+    let selectsTab = Tab.create();
+    tabs.addTab(selectsTab);
+    selectsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(10, 10)).setText("Few items").setAlignment(TextAlignment.LEFT_TOP));
+    selectsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(10, 40)).setText("No srolling").setAlignment(TextAlignment.LEFT_TOP));
+    selectsTab.addComponent(ListSelect.create().setRegionFnc(UiRegionFncs.leftTop(10, 70, 200, 100)).addOnSelectAction((src) => {
+  platform.logInfo("Small list: "+(src).getSelectedIndexes().toString());
+}).addItem(ListSelectItem.create("item1", "Item 1")).addItem(ListSelectItem.create("item2", "Item 2")).addItem(ListSelectItem.create("item3", "Item 3 - string that is long enough to be clipped")));
+    selectsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(230, 10)).setText("Scrolling").setAlignment(TextAlignment.LEFT_TOP));
+    selectsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(230, 40)).setText("Necessary to scroll").setAlignment(TextAlignment.LEFT_TOP));
+    selectsTab.addComponent(ListSelect.create().setRegionFnc(UiRegionFncs.leftTop(230, 70, 200, 100)).addOnSelectAction((src) => {
+  platform.logInfo("Big list: "+(src).getSelectedIndexes().toString());
+}).addItem(ListSelectItem.create("item1", "Item 1")).addItem(ListSelectItem.create("item2", "Item 2")).addItem(ListSelectItem.create("item3", "Item 3")).addItem(ListSelectItem.create("item4", "Item 4")).addItem(ListSelectItem.create("item5", "Item 5")).addItem(ListSelectItem.create("item6", "Item 6")).addItem(ListSelectItem.create("item7", "Item 7")).addItem(ListSelectItem.create("item8", "Item 8")).addItem(ListSelectItem.create("item9", "Item 9")).addItem(ListSelectItem.create("item10", "Item 10")).addItem(ListSelectItem.create("item11", "Item 11")).addItem(ListSelectItem.create("item12", "Item 12")).addItem(ListSelectItem.create("item13", "Item 13")).addItem(ListSelectItem.create("item14", "Item 14")).addItem(ListSelectItem.create("item15", "Item 15")).addItem(ListSelectItem.create("item16", "Item 16")).addItem(ListSelectItem.create("item17", "Item 17")).addItem(ListSelectItem.create("item18", "Item 18")).addItem(ListSelectItem.create("item19", "Item 19")).addItem(ListSelectItem.create("item20", "Item 20")).addItem(ListSelectItem.create("item21", "Item 21")).addItem(ListSelectItem.create("item22", "Item 22")).addItem(ListSelectItem.create("item23", "Item 23")).addItem(ListSelectItem.create("item24", "Item 24")).addItem(ListSelectItem.create("item25", "Item 25")).addItem(ListSelectItem.create("item26", "Item 26")).addItem(ListSelectItem.create("item27", "Item 27")).addItem(ListSelectItem.create("item28", "Item 28")).addItem(ListSelectItem.create("item29", "Item 29")).addItem(ListSelectItem.create("item30", "Item 30")));
+    selectsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(450, 10)).setText("Dropdown").setAlignment(TextAlignment.LEFT_TOP));
+    selectsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(450, 40)).setText("Select item from dropdown").setAlignment(TextAlignment.LEFT_TOP));
+    selectsTab.addComponent(Dropdown.create().setRegionFnc(UiRegionFncs.leftTop(450, 70, 100, 30)).setLabelText("Small tiems").setSelected(DropdownItem.create("", "")).addItem(DropdownItem.create("item1", "Item 1")).addItem(DropdownItem.create("item2", "Item 2")).addItem(DropdownItem.create("item3", "Item 3 - string that is long enough to be clipped")).addOnChangeAction((src) => {
+  platform.logInfo("Dropdown changed: "+(src).getSelected().getText());
+}));
+    selectsTab.addComponent(Dropdown.create().setRegionFnc(UiRegionFncs.leftTop(450, 110, 100, 30)).setLabelText("Many tiems").setSelected(DropdownItem.create("", "")).addItem(DropdownItem.create("item1", "Item 1")).addItem(DropdownItem.create("item2", "Item 2")).addItem(DropdownItem.create("item3", "Item 3")).addItem(DropdownItem.create("item4", "Item 4")).addItem(DropdownItem.create("item5", "Item 5")).addItem(DropdownItem.create("item6", "Item 6")).addItem(DropdownItem.create("item7", "Item 7")).addItem(DropdownItem.create("item8", "Item 8")).addItem(DropdownItem.create("item9", "Item 9")).addItem(DropdownItem.create("item10", "Item 10")).addItem(DropdownItem.create("item11", "Item 11")).addItem(DropdownItem.create("item12", "Item 12")).addItem(DropdownItem.create("item13", "Item 13")).addItem(DropdownItem.create("item14", "Item 14")).addItem(DropdownItem.create("item15", "Item 15")).addItem(DropdownItem.create("item16", "Item 16")).addItem(DropdownItem.create("item17", "Item 17")).addItem(DropdownItem.create("item18", "Item 18")).addItem(DropdownItem.create("item19", "Item 19")).addItem(DropdownItem.create("item20", "Item 20")).addOnChangeAction((src) => {
+  platform.logInfo("Dropdown changed: "+(src).getSelected().getText());
+}));
+    selectsTab.addComponent(Panel.create().setRegionFnc(UiRegionFncs.leftTop(450, 150, 120, 50)).addComponent(Dropdown.create().setRegionFnc(UiRegionFncs.leftTop(10, 10, 100, 30)).setLabelText("Dropdown in panel").setSelected(DropdownItem.create("", "")).addItem(DropdownItem.create("item1", "Item 1")).addItem(DropdownItem.create("item2", "Item 2")).addItem(DropdownItem.create("item3", "Item 3")).addItem(DropdownItem.create("item4", "Item 4")).addItem(DropdownItem.create("item5", "Item 5")).addItem(DropdownItem.create("item6", "Item 6")).addItem(DropdownItem.create("item7", "Item 7")).addItem(DropdownItem.create("item8", "Item 8")).addItem(DropdownItem.create("item9", "Item 9")).addItem(DropdownItem.create("item10", "Item 10")).addItem(DropdownItem.create("item11", "Item 11")).addItem(DropdownItem.create("item12", "Item 12")).addItem(DropdownItem.create("item13", "Item 13")).addItem(DropdownItem.create("item14", "Item 14")).addItem(DropdownItem.create("item15", "Item 15")).addItem(DropdownItem.create("item16", "Item 16")).addItem(DropdownItem.create("item17", "Item 17")).addItem(DropdownItem.create("item18", "Item 18")).addItem(DropdownItem.create("item19", "Item 19")).addItem(DropdownItem.create("item20", "Item 20")).addOnChangeAction((src) => {
+  platform.logInfo("Penel dropdown changed: "+(src).getSelected().getText());
+})));
+    selectsTab.addComponent(Dropdown.create().setRegionFnc(UiRegionFncs.leftTop(450, 210, 100, 30)).setLabelText("Disabled").setDisabled(true).setSelected(DropdownItem.create("item1", "item1")).addItem(DropdownItem.create("item1", "Item 1")).addItem(DropdownItem.create("item2", "Item 2")).addItem(DropdownItem.create("item3", "Item 3 - string that is long enough to be clipped")));
+    let inputsTab = Tab.create();
+    tabs.addTab(inputsTab);
+    inputsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(10, 10)).setText("Text fields").setAlignment(TextAlignment.LEFT_TOP));
+    inputsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(10, 40)).setText("Input text, integers, and floats").setAlignment(TextAlignment.LEFT_TOP));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(10, 70, 100, 30)).setLabelText("Text").setValue("Hello").setConstraint(TextFieldFreeConstraint.create(10)).addOnChangeAction((src) => {
+  platform.logInfo("Text field changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(10, 110, 100, 30)).setLabelText("Integer").setValue("0").setConstraint(TextFieldIntegerConstraint.create(true, 8)).addOnChangeAction((src) => {
+  platform.logInfo("Integer field changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(10, 150, 100, 30)).setLabelText("Not negative Integer").setValue("0").setConstraint(TextFieldIntegerConstraint.create(false, 8)).addOnChangeAction((src) => {
+  platform.logInfo("Not negative Integer field changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(10, 190, 100, 30)).setLabelText("Float").setValue("0.0").setConstraint(TextFieldFloatConstraint.create(true, 8)).addOnChangeAction((src) => {
+  platform.logInfo("Float field changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(10, 230, 100, 30)).setLabelText("Not negative Float").setValue("0.0").setConstraint(TextFieldFloatConstraint.create(false, 8)).addOnChangeAction((src) => {
+  platform.logInfo("Not negative Float field changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(120, 70, 100, 30)).setLabelText("Read Only").setValue("Can't change").setReadOnly(true));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(120, 110, 100, 30)).setLabelText("Live Change").setValue("").setLiveChange(true).addOnChangeAction((src) => {
+  platform.logInfo("Live Change field changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(120, 150, 100, 30)).setLabelText("Disabled").setValue("Disabled").setDisabled(true));
+    inputsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(230, 10)).setText("Sliders").setAlignment(TextAlignment.LEFT_TOP));
+    inputsTab.addComponent(Slider.create().setRegionFnc(UiRegionFncs.leftTop(230, 70, 200, 30)).setMin(0).setMax(100).setStep(1).setValue(20).addOnChangeAction((src) => {
+  platform.logInfo("Slider 1 changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(Slider.create().setRegionFnc(UiRegionFncs.leftTop(230, 110, 200, 30)).setMin(-1).setMax(1).setStep(0.25).setValue(0).addOnChangeAction((src) => {
+  platform.logInfo("Slider 2 changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(Slider.create().setRegionFnc(UiRegionFncs.leftTop(230, 150, 200, 30)).setDisabled(true).setMin(0).setMax(100).setStep(1).setValue(33).addOnChangeAction((src) => {
+  platform.logInfo("Slider 3 changed: "+(src).getValue());
+}));
+    let randomsTab = Tab.create();
+    tabs.addTab(randomsTab);
+    let gen = ObjectWrapper.create(XorShift32RandomGenerator.create(952045));
+    randomsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(10, 10)).setText("Seeded").setAlignment(TextAlignment.LEFT_TOP));
+    randomsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(10, 70, 100, 30)).setLabelText("Seed").setConstraint(TextFieldIntegerConstraint.create(false, 8)).setValue("952045").addOnChangeAction((src) => {
+  let tf = src;
+  let seed = Integer.parseInt(tf.getValue());
+  gen.setObject(XorShift32RandomGenerator.create(seed));
+  platform.logInfo("Updated seed to: "+seed);
+}));
+    randomsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 110, 100, 20)).setText("Next Int").addOnClickAction((evt) => {
+  platform.logInfo("Random Int: "+gen.getObject().nextInt(0, 1000));
+}));
+    randomsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 140, 100, 20)).setText("Next Float").addOnClickAction((evt) => {
+  platform.logInfo("Random Float: "+gen.getObject().nextFloat(0, 1000));
+}));
+    this.ui.subscribe(drivers);
+  }
+
+  leave(drivers) {
+    this.ui.unsubscribe(drivers);
   }
 
 }
-classRegistry.BasicApp05 = BasicApp05;
+classRegistry.UiTestApp = UiTestApp;
 
 
 // -------------------------------------
@@ -38849,7 +39459,7 @@ async function main() {
     drivers = new DriverProvider();
     resizeCanvas();
     drivers.getDriver("GraphicsDriver").init();
-    tyracornApp = new BasicApp05();
+    tyracornApp = TyracornScreenApp.create(BasicLoadingScreen.simpleTap("asset:packages/images.tap", "loading"), new UiTestApp());
 
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('mousemove', handleMouseMove);
