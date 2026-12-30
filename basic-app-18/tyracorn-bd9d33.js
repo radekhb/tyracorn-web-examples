@@ -7,8 +7,8 @@ let tyracornApp;
 let drivers;
 let appLoadingFutures;  // List<Future<?>>
 let time = 0.0;
-const basePath = "/tyracorn-web-examples/world-app-01";
-const assetsDirName = "/assets-55a107";
+const basePath = "/tyracorn-web-examples/basic-app-18";
+const assetsDirName = "/assets-74efb8";
 const localStoragePrefix = "app.";
 let mouseDown = false;
 let mouseLastDragX = 0;
@@ -5286,9 +5286,7 @@ class WebglSceneRenderer {
      */
     static SHADOW_MAP_OFFSET = 5;
     /**
-     * Maximum number of shadow maps, each cascade counts as one.
-     * WebGL2 guarantees only 16 textures in the fragment shader. 5 of them are used by materials,
-     * so this number cannot be larger than 11.
+     * Maximum number of shadow maps. Each cascade counts as one.
      * This has to be synchronized with relevant shader program.
      */
     static MAX_SHADOW_MAPS = 6;
@@ -5529,7 +5527,7 @@ class WebglSceneRenderer {
                 this.shader.setUniformRgb(pref + "diffuse", light.getDiffuse());
                 this.shader.setUniformRgb(pref + "specular", light.getSpecular());
                 this.shader.setUniformInt(pref + "shadowMapIdx", numShadowMaps);
-                const numCascades = light.getShadowMap().getShadowBuffers().size();
+                const numCascades = light.getNumShadowCascades();
                 this.shader.setUniformInt(pref + "numCascades", numCascades);
 
                 this.checkShadowMapLimit(numShadowMaps + numCascades);
@@ -5820,7 +5818,7 @@ class WebglSceneRenderer {
      * @param {Number} idx index of the shadow map in the shader program
      */
     bindShadowMap(shadowMap, cascadeIdx, idx) {
-        const ref = this.refProvider.getShadowBufferRef(shadowMap.getShadowBuffers().get(cascadeIdx));
+        const ref = this.refProvider.getShadowBufferRef(shadowMap.getShadowBufferIds().get(cascadeIdx));
         const pref = "shadowMaps[" + idx + "].";
         this.shader.setUniformMat44(pref + "lightMat", shadowMap.getLightMat(cascadeIdx));
         this.shader.setUniformInt(pref + "pcfType", this.pcfTypeToInternal(shadowMap.getPcfType()));
@@ -5982,28 +5980,14 @@ class WebglShadowMapRenderer {
         gl.enable(gl.CULL_FACE);
         gl.cullFace(gl.BACK);
 
-        const light = environment.getLight();
-        if (light.isSpotShadowMap()) {
-            const sbuf = this.refProvider.getShadowBufferRef(light.getShadowMap().getShadowBuffers().get(environment.getCascadeIdx()));
-            gl.viewport(0, 0, sbuf.getWidth(), sbuf.getHeight());
+        const sbuf = this.refProvider.getShadowBufferRef(environment.getShadowBufferId());
+        gl.viewport(0, 0, sbuf.getWidth(), sbuf.getHeight());
 
-            gl.bindFramebuffer(gl.FRAMEBUFFER, sbuf.getFbo());
-            gl.clear(gl.DEPTH_BUFFER_BIT);
-            this.shader.use();
-            this.shader.setUniformMat44("lightMat", light.getShadowMap().getLightMat(environment.getCascadeIdx()));
-            this.shader.setUniformInt("boneTexture", WebglShadowMapRenderer.BONE_TEXTURE_OFFSET);
-        } else if (light.isDirectionalShadowMap()) {
-            const sbuf = this.refProvider.getShadowBufferRef(light.getShadowMap().getShadowBuffers().get(environment.getCascadeIdx()));
-            gl.viewport(0, 0, sbuf.getWidth(), sbuf.getHeight());
-
-            gl.bindFramebuffer(gl.FRAMEBUFFER, sbuf.getFbo());
-            gl.clear(gl.DEPTH_BUFFER_BIT);
-            this.shader.use();
-            this.shader.setUniformMat44("lightMat", light.getShadowMap().getLightMat(environment.getCascadeIdx()));
-            this.shader.setUniformInt("boneTexture", WebglShadowMapRenderer.BONE_TEXTURE_OFFSET);
-        } else {
-            throw "unsupported shadow light class: " + environment.getLight();
-        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, sbuf.getFbo());
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        this.shader.use();
+        this.shader.setUniformMat44("lightMat", environment.getLightCamera().getProj().mul(environment.getLightCamera().getView()));
+        this.shader.setUniformInt("boneTexture", WebglShadowMapRenderer.BONE_TEXTURE_OFFSET);
     }
 
     /**
@@ -7320,12 +7304,32 @@ class WebglGraphicsDriver {
                 return shadow;
             }
 
+            int shadowMapSize(int shadowTexIdx) {
+                if (shadowTexIdx == 0) {
+                    return textureSize(shadowTexture1, 0).x;
+                }
+                if (shadowTexIdx == 1) {
+                    return textureSize(shadowTexture2, 0).x;
+                }
+                if (shadowTexIdx == 2) {
+                    return textureSize(shadowTexture3, 0).x;
+                }
+                if (shadowTexIdx == 3) {
+                    return textureSize(shadowTexture4, 0).x;
+                }
+                if (shadowTexIdx == 4) {
+                    return textureSize(shadowTexture5, 0).x;
+                }
+                return textureSize(shadowTexture6, 0).x;
+            }
+
             float cascadeShadowCalc(int firstIdx, int numCascades, float cosTheta) {
-                // use the first (most detailed) cascade which covers the point, margin leaves enough space for PCF
+                // use the first (most detailed) cascade which covers the point, margin of 3 texels leaves enough space for PCF
                 for (int i = firstIdx; i < firstIdx + numCascades; ++i) {
                     highp vec4 pos = varFragPosShadow[i];
                     highp vec2 coords = pos.xy / pos.w * 0.5 + 0.5;
-                    if (all(greaterThan(coords, vec2(0.005))) && all(lessThan(coords, vec2(0.995)))) {
+                    highp float margin = 3.0 / float(shadowMapSize(i));
+                    if (all(greaterThan(coords, vec2(margin))) && all(lessThan(coords, vec2(1.0 - margin)))) {
                         // bias follows the texel size, so shadows are attached to the objects in all cascades
                         float cosClamped = clamp(cosTheta, 0.1, 1.0);
                         float tanTheta = sqrt(1.0 - cosClamped * cosClamped) / cosClamped;
@@ -16082,6 +16086,18 @@ class Light {
     return this.type==LightType.SPOT&&this.shadowMap!=null;
   }
 
+  getNumShadowCascades() {
+    return this.shadowMap.getCameras().size();
+  }
+
+  getShadowMapCamera(cascadeIdx) {
+    return this.shadowMap.getCameras().get(cascadeIdx);
+  }
+
+  getShadowBufferId(cascadeIdx) {
+    return this.shadowMap.getShadowBufferIds().get(cascadeIdx);
+  }
+
   withShadowMap(shadowMap) {
     let res = new Light();
     res.type = this.type;
@@ -16251,9 +16267,9 @@ const ShadowMapPcfType = Object.freeze({
   }
 });
 class ShadowMap {
-  shadowBuffers;
   pcfType;
   cameras;
+  shadowBufferIds;
   constructor() {
   }
 
@@ -16262,19 +16278,11 @@ class ShadowMap {
   }
 
   guardInvaritants() {
-    Guard.notNullCollection(this.shadowBuffers, "shadowBuffers cannot have null element");
     Guard.notNull(this.pcfType, "pcfType cannot be null");
     Guard.notNullCollection(this.cameras, "cameras cannot have null element");
-    Guard.beTrue(!this.shadowBuffers.isEmpty(), "shadowBuffers cannot be empty");
-    Guard.beTrue(this.shadowBuffers.size()==this.cameras.size(), "there must be exactly one camera for each shadow buffer");
-  }
-
-  isCascade() {
-    return this.shadowBuffers.size()>1;
-  }
-
-  getShadowBuffers() {
-    return this.shadowBuffers;
+    Guard.beFalse(this.cameras.isEmpty(), "at least 1 camera has to be defined");
+    Guard.notNullCollection(this.shadowBufferIds, "shadowBuffers cannot have null element");
+    Guard.beTrue(this.shadowBufferIds.size()==this.cameras.size(), "there must be exactly one camera for each shadow buffer");
   }
 
   getPcfType() {
@@ -16283,15 +16291,23 @@ class ShadowMap {
 
   withPcfType(pcfType) {
     let res = new ShadowMap();
-    res.shadowBuffers = this.shadowBuffers;
     res.pcfType = pcfType;
     res.cameras = this.cameras;
+    res.shadowBufferIds = this.shadowBufferIds;
     res.guardInvaritants();
     return res;
   }
 
+  isCascade() {
+    return this.cameras.size()>1;
+  }
+
   getCameras() {
     return this.cameras;
+  }
+
+  getShadowBufferIds() {
+    return this.shadowBufferIds;
   }
 
   getLightMat(idx) {
@@ -16310,47 +16326,47 @@ class ShadowMap {
   toString() {
   }
 
-  static create(shadowBuffer, pfcType, camera) {
+  static create(pfcType, cameras, shadowBufferIds) {
     let res = new ShadowMap();
-    res.shadowBuffers = Dut.immutableList(shadowBuffer);
+    res.pcfType = pfcType;
+    res.cameras = Dut.copyImmutableList(cameras);
+    res.shadowBufferIds = Dut.copyImmutableList(shadowBufferIds);
+    res.guardInvaritants();
+    return res;
+  }
+
+  static createSingle(pfcType, camera, shadowBufferId) {
+    let res = new ShadowMap();
     res.pcfType = pfcType;
     res.cameras = Dut.immutableList(camera);
+    res.shadowBufferIds = Dut.immutableList(shadowBufferId);
     res.guardInvaritants();
     return res;
   }
 
-  static createDirCircle(shadowBuffer, pos, dir, r, range) {
+  static createDirCircle(pos, dir, r, range, shadowBufferId) {
     let res = new ShadowMap();
-    res.shadowBuffers = Dut.immutableList(shadowBuffer);
     res.pcfType = ShadowMapPcfType.GAUSS_55;
     res.cameras = Dut.immutableList(Camera.ortho(r*2, r*2, 0, range).lookAt(pos, pos.add(dir), ShadowMap.perp(dir)));
+    res.shadowBufferIds = Dut.immutableList(shadowBufferId);
     res.guardInvaritants();
     return res;
   }
 
-  static createDir(shadowBuffer, pos, dir, up, w, h, near, far) {
+  static createDir(pos, dir, up, w, h, near, far, shadowBufferId) {
     let res = new ShadowMap();
-    res.shadowBuffers = Dut.immutableList(shadowBuffer);
     res.pcfType = ShadowMapPcfType.GAUSS_55;
     res.cameras = Dut.immutableList(Camera.ortho(w, h, near, far).lookAt(pos, pos.add(dir), up));
+    res.shadowBufferIds = Dut.immutableList(shadowBufferId);
     res.guardInvaritants();
     return res;
   }
 
-  static createDirCascade(shadowBuffers, cameras) {
+  static createSpot(pos, dir, outTheta, near, range, shadowBufferId) {
     let res = new ShadowMap();
-    res.shadowBuffers = Dut.copyImmutableList(shadowBuffers);
-    res.pcfType = ShadowMapPcfType.GAUSS_55;
-    res.cameras = Dut.copyImmutableList(cameras);
-    res.guardInvaritants();
-    return res;
-  }
-
-  static createSpot(shadowBuffer, pos, dir, outTheta, near, range) {
-    let res = new ShadowMap();
-    res.shadowBuffers = Dut.immutableList(shadowBuffer);
     res.pcfType = ShadowMapPcfType.GAUSS_55;
     res.cameras = Dut.immutableList(Camera.persp(outTheta*2, 1, near, range).lookAt(pos, pos.add(dir), ShadowMap.perp(dir)));
+    res.shadowBufferIds = Dut.immutableList(shadowBufferId);
     res.guardInvaritants();
     return res;
   }
@@ -24179,8 +24195,8 @@ class SceneEnvironment {
 }
 classRegistry.SceneEnvironment = SceneEnvironment;
 class ShadowMapEnvironment {
-  light;
-  cascadeIdx;
+  lightCamera;
+  shadowBufferId;
   constructor() {
   }
 
@@ -24191,12 +24207,12 @@ class ShadowMapEnvironment {
   guardInvariants() {
   }
 
-  getLight() {
-    return this.light;
+  getLightCamera() {
+    return this.lightCamera;
   }
 
-  getCascadeIdx() {
-    return this.cascadeIdx;
+  getShadowBufferId() {
+    return this.shadowBufferId;
   }
 
   hashCode() {
@@ -24210,22 +24226,19 @@ class ShadowMapEnvironment {
   toString() {
   }
 
-  static create(light) {
+  static create(lightCamera, shadowBufferId) {
     let res = new ShadowMapEnvironment();
-    res.light = light;
-    res.cascadeIdx = 0;
+    res.lightCamera = lightCamera;
+    res.shadowBufferId = shadowBufferId;
     res.guardInvariants();
-    Guard.beTrue(!light.isShadow()||!light.getShadowMap().isCascade(), "light has a cascade shadow map, use createCascade method for each cascade");
     return res;
   }
 
-  static createCascade(light, cascadeIdx) {
+  static fromLight(light, cascadeIdx) {
     let res = new ShadowMapEnvironment();
-    res.light = light;
-    res.cascadeIdx = cascadeIdx;
+    res.lightCamera = light.getShadowMapCamera(cascadeIdx);
+    res.shadowBufferId = light.getShadowBufferId(cascadeIdx);
     res.guardInvariants();
-    Guard.beTrue(light.isShadow(), "light must have a shadow map");
-    Guard.beTrue(cascadeIdx<light.getShadowMap().getShadowBuffers().size(), "cascadeIdx is out of range: %d", cascadeIdx);
     return res;
   }
 
@@ -29669,7 +29682,7 @@ class ModelComponent extends Component {
 
 }
 classRegistry.ModelComponent = ModelComponent;
-const createDirShadowMapStrategyType = (description) => {
+const createShadowMapStrategyType = (description) => {
   const symbol = Symbol(description);
   return {
     symbol: symbol,
@@ -29697,10 +29710,10 @@ const createDirShadowMapStrategyType = (description) => {
     }
   };
 };
-const DirShadowMapStrategyType = Object.freeze({
-  MANUAL: createDirShadowMapStrategyType("MANUAL"),
-  FRUSTUM_FIT: createDirShadowMapStrategyType("FRUSTUM_FIT"),
-  CASCADE: createDirShadowMapStrategyType("CASCADE"),
+const ShadowMapStrategyType = Object.freeze({
+  MANUAL: createShadowMapStrategyType("MANUAL"),
+  FULL: createShadowMapStrategyType("FULL"),
+  CASCADE: createShadowMapStrategyType("CASCADE"),
 
   valueOf(description) {
     if (typeof description !== 'string') {
@@ -29718,14 +29731,14 @@ const DirShadowMapStrategyType = Object.freeze({
     return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
   }
 });
-class DirShadowMapStrategy {
+class ShadowMapStrategy {
   type;
   width;
   height;
   near;
   far;
   getClass() {
-    return "DirShadowMapStrategy";
+    return "ShadowMapStrategy";
   }
 
   guardInvariants() {
@@ -29763,8 +29776,8 @@ class DirShadowMapStrategy {
   }
 
   static createManual(width, height, near, far) {
-    let res = new DirShadowMapStrategy();
-    res.type = DirShadowMapStrategyType.MANUAL;
+    let res = new ShadowMapStrategy();
+    res.type = ShadowMapStrategyType.MANUAL;
     res.width = width;
     res.height = height;
     res.near = near;
@@ -29773,9 +29786,9 @@ class DirShadowMapStrategy {
     return res;
   }
 
-  static createFrustumFit() {
-    let res = new DirShadowMapStrategy();
-    res.type = DirShadowMapStrategyType.FRUSTUM_FIT;
+  static createFull() {
+    let res = new ShadowMapStrategy();
+    res.type = ShadowMapStrategyType.FULL;
     res.width = 1;
     res.height = 1;
     res.near = 0;
@@ -29785,8 +29798,8 @@ class DirShadowMapStrategy {
   }
 
   static createCascade() {
-    let res = new DirShadowMapStrategy();
-    res.type = DirShadowMapStrategyType.CASCADE;
+    let res = new ShadowMapStrategy();
+    res.type = ShadowMapStrategyType.CASCADE;
     res.width = 1;
     res.height = 1;
     res.near = 0;
@@ -29796,13 +29809,13 @@ class DirShadowMapStrategy {
   }
 
 }
-classRegistry.DirShadowMapStrategy = DirShadowMapStrategy;
+classRegistry.ShadowMapStrategy = ShadowMapStrategy;
 class LightComponent extends Component {
   enabled;
   type;
   shadow;
   color;
-  dirShadowMapStrategy = DirShadowMapStrategy.createManual(160, 160, 0, 100);
+  shadowMapStrategy = ShadowMapStrategy.createManual(160, 160, 0, 100);
   constructor(key) {
     super(key);
   }
@@ -29878,13 +29891,13 @@ class LightComponent extends Component {
     return this;
   }
 
-  getDirShadowMapStrategy() {
-    return this.dirShadowMapStrategy;
+  getShadowMapStrategy() {
+    return this.shadowMapStrategy;
   }
 
-  setDirShadowMapStrategy(dirShadowMapStrategy) {
-    Guard.notNull(dirShadowMapStrategy, "dirShadowMapStrategy cannot be null");
-    this.dirShadowMapStrategy = dirShadowMapStrategy;
+  setShadowMapStrategy(shadowMapStrategy) {
+    Guard.notNull(shadowMapStrategy, "shadowMapStrategy cannot be null");
+    this.shadowMapStrategy = shadowMapStrategy;
     return this;
   }
 
@@ -29897,7 +29910,7 @@ class LightComponent extends Component {
     res.type = LightType.DIRECTIONAL;
     res.shadow = false;
     res.color = LightColor.create(Rgb.gray(0.5), Rgb.gray(0.5), Rgb.WHITE);
-    res.dirShadowMapStrategy = DirShadowMapStrategy.createManual(100, 100, 0, 60);
+    res.shadowMapStrategy = ShadowMapStrategy.createManual(100, 100, 0, 60);
     res.guardInvariants();
     return res;
   }
@@ -37931,9 +37944,7 @@ class RigidBodyWorld extends World {
 
   destroy(drivers) {
     for (let id of this.shadowBuffersIds) {
-      if (this.assetManager.containsKey(id)) {
-        this.assetManager.remove(id);
-      }
+      this.assetManager.remove(id);
     }
     this.shadowBuffersIds = null;
   }
@@ -37975,9 +37986,8 @@ class RigidBodyWorld extends World {
       for (let lidx = 0; lidx<lights.size(); ++lidx) {
         let light = lights.get(lidx);
         if (light.isShadow()) {
-          let numCascades = light.getShadowMap().getShadowBuffers().size();
-          for (let csidx = 0; csidx<numCascades; ++csidx) {
-            let rndr = this.gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.createCascade(light, csidx));
+          for (let csidx = 0; csidx<light.getNumShadowCascades(); ++csidx) {
+            let rndr = this.gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.fromLight(light, csidx));
             for (let r of models) {
               if (r.isCastShadows()) {
                 rndr.render(r.getModel(), r.getInterpolation(), r.getPose(), r.getGlobalMat());
@@ -38083,21 +38093,21 @@ class RigidBodyWorld extends World {
         let lookAt = tc.toGlobal(Vec3.BACKWARD);
         let dir = lookAt.subAndNormalize(pos);
         if (lcmp.isShadow()) {
-          let str = lcmp.getDirShadowMapStrategy();
-          let numBuffers = str.getType().equals(DirShadowMapStrategyType.CASCADE)?RigidBodyWorld.NUM_CASCADES:1;
-          let sbs = this.allocateShadowBuffers(sbidx.get(0), numBuffers);
+          let str = lcmp.getShadowMapStrategy();
+          let numBuffers = str.getType().equals(ShadowMapStrategyType.CASCADE)?RigidBodyWorld.NUM_CASCADES:1;
+          let sbs = this.allocateLightShadowBufferIds(sbidx.get(0), numBuffers);
           sbidx.set(0, sbidx.get(0)+numBuffers);
           let smap = null;
-          if (str.getType().equals(DirShadowMapStrategyType.MANUAL)) {
+          if (str.getType().equals(ShadowMapStrategyType.MANUAL)) {
             let up = tc.toGlobal(Vec3.UP).sub(pos);
-            smap = ShadowMap.createDir(sbs.get(0), pos, dir, up, str.getWidth(), str.getHeight(), str.getNear(), str.getFar());
+            smap = ShadowMap.createDir(pos, dir, up, str.getWidth(), str.getHeight(), str.getNear(), str.getFar(), sbs.get(0));
           }
-          else if (str.getType().equals(DirShadowMapStrategyType.FRUSTUM_FIT)) {
-            let lightCamera = this.calculateDirLightShadowMapCamera(cameraFrustum, dir, worldAabb, 1, 1, 1);
-            smap = ShadowMap.create(sbs.get(0), ShadowMapPcfType.GAUSS_55, lightCamera);
+          else if (str.getType().equals(ShadowMapStrategyType.FULL)) {
+            let lightCamera = this.calculateFrustumCamera(cameraFrustum, dir, worldAabb);
+            smap = ShadowMap.createSingle(ShadowMapPcfType.GAUSS_55, lightCamera, sbs.get(0));
           }
-          else if (str.getType().equals(DirShadowMapStrategyType.CASCADE)) {
-            smap = ShadowMap.createDirCascade(sbs, this.calculateCascadeCameras(camera, cameraFrustum, dir, worldAabb));
+          else if (str.getType().equals(ShadowMapStrategyType.CASCADE)) {
+            smap = ShadowMap.create(ShadowMapPcfType.GAUSS_55, this.calculateCascadeCameras(camera, cameraFrustum, dir, worldAabb), sbs);
           }
           else {
             throw new Error("unsupported strategy for dir light shadow map: "+str.getType().toString());
@@ -38119,20 +38129,12 @@ class RigidBodyWorld extends World {
     return res;
   }
 
-  allocateShadowBuffers(startIdx, count) {
-    Guard.beTrue(startIdx+count<=this.shadowBuffersIds.size(), "maximum number of shadow maps has been reached (each cascade counts as one): %d", this.shadowBuffersIds.size());
+  allocateLightShadowBufferIds(startIdx, num) {
+    Guard.beTrue(startIdx+num<=this.shadowBuffersIds.size(), "shadow buffers exhausted (each cascade counts as one): %d", this.shadowBuffersIds.size());
     let res = new ArrayList();
-    let allocated = false;
-    for (let i = startIdx; i<startIdx+count; ++i) {
-      let id = this.shadowBuffersIds.get(i);
-      if (!this.assetManager.containsKey(id)) {
-        this.assetManager.put(id, ShadowBuffer.create(this.shadowMapSize, this.shadowMapSize));
-        allocated = true;
-      }
+    for (let i = 0; i<num; ++i) {
+      let id = this.shadowBuffersIds.get(i+startIdx);
       res.add(id);
-    }
-    if (allocated) {
-      this.assetManager.syncToDrivers();
     }
     return res;
   }
@@ -38201,37 +38203,6 @@ class RigidBodyWorld extends World {
     return res;
   }
 
-  calculateDirLightShadowMapCamera(viewFrustum, lightDir, worldAabb, radiusPadding, nearPadding, farPadding) {
-    let frustumCenter = viewFrustum.getCenter();
-    let planeProj1 = Geometry3.projectToPlane(frustumCenter, lightDir, viewFrustum.getNearUpLeft());
-    let planeProj2 = Geometry3.projectToPlane(frustumCenter, lightDir, viewFrustum.getNearUpRight());
-    let planeProj3 = Geometry3.projectToPlane(frustumCenter, lightDir, viewFrustum.getNearDownLeft());
-    let planeProj4 = Geometry3.projectToPlane(frustumCenter, lightDir, viewFrustum.getNearDownRight());
-    let planeProj5 = Geometry3.projectToPlane(frustumCenter, lightDir, viewFrustum.getFarUpLeft());
-    let planeProj6 = Geometry3.projectToPlane(frustumCenter, lightDir, viewFrustum.getFarUpRight());
-    let planeProj7 = Geometry3.projectToPlane(frustumCenter, lightDir, viewFrustum.getFarDownLeft());
-    let planeProj8 = Geometry3.projectToPlane(frustumCenter, lightDir, viewFrustum.getFarDownRight());
-    let lightRadius = FMath.max(0, planeProj1.dist(frustumCenter));
-    lightRadius = FMath.max(lightRadius, planeProj2.dist(frustumCenter));
-    lightRadius = FMath.max(lightRadius, planeProj3.dist(frustumCenter));
-    lightRadius = FMath.max(lightRadius, planeProj4.dist(frustumCenter));
-    lightRadius = FMath.max(lightRadius, planeProj5.dist(frustumCenter));
-    lightRadius = FMath.max(lightRadius, planeProj6.dist(frustumCenter));
-    lightRadius = FMath.max(lightRadius, planeProj7.dist(frustumCenter));
-    lightRadius = FMath.max(lightRadius, planeProj8.dist(frustumCenter));
-    let projFact1 = this.getLineProjectFactor(frustumCenter, lightDir, worldAabb.min().x(), worldAabb.min().y(), worldAabb.min().z());
-    let projFact2 = this.getLineProjectFactor(frustumCenter, lightDir, worldAabb.max().x(), worldAabb.min().y(), worldAabb.min().z());
-    let projFact3 = this.getLineProjectFactor(frustumCenter, lightDir, worldAabb.max().x(), worldAabb.max().y(), worldAabb.min().z());
-    let projFact4 = this.getLineProjectFactor(frustumCenter, lightDir, worldAabb.min().x(), worldAabb.max().y(), worldAabb.min().z());
-    let projFact5 = this.getLineProjectFactor(frustumCenter, lightDir, worldAabb.min().x(), worldAabb.min().y(), worldAabb.max().z());
-    let projFact6 = this.getLineProjectFactor(frustumCenter, lightDir, worldAabb.max().x(), worldAabb.min().y(), worldAabb.max().z());
-    let projFact7 = this.getLineProjectFactor(frustumCenter, lightDir, worldAabb.max().x(), worldAabb.max().y(), worldAabb.max().z());
-    let projFact8 = this.getLineProjectFactor(frustumCenter, lightDir, worldAabb.min().x(), worldAabb.max().y(), worldAabb.max().z());
-    let projMin = this.minNumber(projFact1, projFact2, projFact3, projFact4, projFact5, projFact6, projFact7, projFact8);
-    let projMax = this.maxNumber(projFact1, projFact2, projFact3, projFact4, projFact5, projFact6, projFact7, projFact8);
-    return Camera.ortho(lightRadius*2+radiusPadding, lightRadius*2+radiusPadding, 0, projMax-projMin+nearPadding+farPadding).lookAt(frustumCenter.addScaled(lightDir, projMin-nearPadding), frustumCenter, this.perp(lightDir));
-  }
-
   calculateCascadeCameras(camera, viewFrustum, lightDir, worldAabb) {
     let near = camera.getNear();
     let far = camera.getFar();
@@ -38244,34 +38215,34 @@ class RigidBodyWorld extends World {
       let uniDist = near+(far-near)*p;
       let dist = RigidBodyWorld.CASCADE_SPLIT_LAMBDA*logDist+(1-RigidBodyWorld.CASCADE_SPLIT_LAMBDA)*uniDist;
       let end = i==RigidBodyWorld.NUM_CASCADES?1:(dist-near)/(far-near);
-      res.add(this.calculateCascadeCamera(viewFrustum.slice(start, end), lightDir, worldAabb));
+      res.add(this.calculateFrustumCamera(viewFrustum.slice(start, end), lightDir, worldAabb));
       start = end;
     }
     return res;
   }
 
-  calculateCascadeCamera(slice, lightDir, worldAabb) {
-    let center = slice.getCenter();
-    let radius = center.dist(slice.getNearUpLeft());
-    radius = FMath.max(radius, center.dist(slice.getNearUpRight()));
-    radius = FMath.max(radius, center.dist(slice.getNearDownLeft()));
-    radius = FMath.max(radius, center.dist(slice.getNearDownRight()));
-    radius = FMath.max(radius, center.dist(slice.getFarUpLeft()));
-    radius = FMath.max(radius, center.dist(slice.getFarUpRight()));
-    radius = FMath.max(radius, center.dist(slice.getFarDownLeft()));
-    radius = FMath.max(radius, center.dist(slice.getFarDownRight()));
+  calculateFrustumCamera(frustum, dir, worldAabb) {
+    let center = frustum.getCenter();
+    let radius = center.dist(frustum.getNearUpLeft());
+    radius = FMath.max(radius, center.dist(frustum.getNearUpRight()));
+    radius = FMath.max(radius, center.dist(frustum.getNearDownLeft()));
+    radius = FMath.max(radius, center.dist(frustum.getNearDownRight()));
+    radius = FMath.max(radius, center.dist(frustum.getFarUpLeft()));
+    radius = FMath.max(radius, center.dist(frustum.getFarUpRight()));
+    radius = FMath.max(radius, center.dist(frustum.getFarDownLeft()));
+    radius = FMath.max(radius, center.dist(frustum.getFarDownRight()));
     radius = (FMath.floor(radius*16)+1)/16;
     let size = radius*2.04;
     let texelSize = size/this.shadowMapSize;
-    let up = this.perp(lightDir);
-    let side = lightDir.crossAndNormalize(up);
+    let up = this.perp(dir);
+    let side = dir.crossAndNormalize(up);
     let sideDist = center.dot(side);
     let upDist = center.dot(up);
     center = center.addScaled(side, FMath.floor(sideDist/texelSize)*texelSize-sideDist);
     center = center.addScaled(up, FMath.floor(upDist/texelSize)*texelSize-upDist);
-    let worldStart = this.getLineProjectFactor(center, lightDir, lightDir.x()>0?worldAabb.min().x():worldAabb.max().x(), lightDir.y()>0?worldAabb.min().y():worldAabb.max().y(), lightDir.z()>0?worldAabb.min().z():worldAabb.max().z());
+    let worldStart = this.getLineProjectFactor(center, dir, dir.x()>0?worldAabb.min().x():worldAabb.max().x(), dir.y()>0?worldAabb.min().y():worldAabb.max().y(), dir.z()>0?worldAabb.min().z():worldAabb.max().z());
     let start = FMath.min(worldStart, -radius)-1;
-    return Camera.ortho(size, size, 0, radius+1-start).lookAt(center.addScaled(lightDir, start), center.addScaled(lightDir, start+1), up);
+    return Camera.ortho(size, size, 0, radius+1-start).lookAt(center.addScaled(dir, start), center.addScaled(dir, start+1), up);
   }
 
   perp(v) {
@@ -38336,7 +38307,9 @@ class RigidBodyWorld extends World {
     res.shadowMapSize = res.gDriver.getProfile().getMaxShadowMapSize();
     let sbids = new ArrayList();
     for (let i = 1; i<=RigidBodyWorld.MAX_SHADOW_MAPS; ++i) {
-      sbids.add(ShadowBufferId.of("physicsWorld.shadow"+i));
+      let sbid = ShadowBufferId.of("physicsWorld.shadow."+i);
+      res.assetManager.put(sbid, ShadowBuffer.create(res.shadowMapSize, res.shadowMapSize));
+      sbids.add(sbid);
     }
     res.shadowBuffersIds = Dut.copyImmutableList(sbids);
     res.modelAabbs = ModelAabbs.calculateAllModelAabbs(res.assetManager);
@@ -38863,6 +38836,234 @@ classRegistry.Scene = Scene;
 // Transslates app specific code
 // -------------------------------------
 
+class PlayUis {
+  static ARROW_UP = UiComponentTrait.of("ARROW_UP");
+  static ARROW_DOWN = UiComponentTrait.of("ARROW_DOWN");
+  static ARROW_LEFT = UiComponentTrait.of("ARROW_LEFT");
+  static ARROW_RIGHT = UiComponentTrait.of("ARROW_RIGHT");
+  static BRAKE = UiComponentTrait.of("BRAKE");
+  static PUNCH = UiComponentTrait.of("PUNCH");
+  static WALK_RUN = UiComponentTrait.of("WALK_RUN");
+  constructor() {
+  }
+
+  getClass() {
+    return "PlayUis";
+  }
+
+  static createUiSizeFnc() {
+    return UiSizeFncs.identity();
+  }
+
+  static createDefaultStyler() {
+    let btnKey = UiComponentStyleKey.plain(UiComponentType.BUTTON);
+    let xsBtnKey = btnKey.plusTrait(UiComponentTrait.XS);
+    let toggleBtnKey = UiComponentStyleKey.plain(UiComponentType.TOGGLE_BUTTON);
+    let xsToggleBtnKey = toggleBtnKey.plusTrait(UiComponentTrait.XS);
+    return DefaultUiStyler.create().setH1Font(FontId.of("kenny-thick-30")).setH2Font(FontId.of("kenny-thick-26")).setH3Font(FontId.of("kenny-thick-24")).setExtraLargeTextFont(FontId.of("kenny-mini-22")).setLargeTextFont(FontId.of("kenny-mini-20")).setMediumTextFont(FontId.of("kenny-mini-18")).setSmallTextFont(FontId.of("kenny-mini-16")).setButtonLabelFont(FontId.of("kenny-mini-18")).setFieldLabelFont(FontId.of("kenny-mini-16")).setFieldValueFont(FontId.of("kenny-mini-16")).setSelectItemTextFont(FontId.of("kenny-mini-18")).setSelectItemHeight(20).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_UP), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-up-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-up-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-up-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_DOWN), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-down-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-down-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-down-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_LEFT), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-left-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-left-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-left-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_RIGHT), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-right-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-right-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-right-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(btnKey.plusTrait(UiComponentTrait.S), btnKey.plusTrait(PlayUis.BRAKE), UiComponentStyle.create())).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.PUNCH), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-punch-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-punch-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-punc-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsToggleBtnKey, toggleBtnKey.plusTrait(PlayUis.WALK_RUN), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.OFF_TEXTURE, TextureId.of("button-walk-up"), UiComponentStylePropertyKey.ON_TEXTURE, TextureId.of("button-run-down")))));
+  }
+
+  static create916Panel() {
+    return Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setClipRegion(false).setRegionFnc((t) => {
+  if (t.aspect()>9/16) {
+    return Rect2.create(t.width()/2-(t.height()*9/16)/2, 0, t.height()*9/16, t.height());
+  }
+  else {
+    return Rect2.create(0, 0, t.width(), t.height());
+  }
+});
+  }
+
+  static createExitButton(action) {
+    return Button.create().addTrait(UiComponentTrait.CROSS).setRegionFnc(UiRegionFncs.rightTop(30, 0, 30, 30)).addOnClickAction(action);
+  }
+
+  static createPauseButton(action) {
+    return Button.create().addTrait(UiComponentTrait.HAMBURGER).setRegionFnc(UiRegionFncs.rightTop(30, 0, 30, 30)).addOnClickAction(action);
+  }
+
+}
+classRegistry.PlayUis = PlayUis;
+class GamePad extends UiComponent {
+  leftJoystick;
+  rightJoystick;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "GamePad";
+  }
+
+  guardInvariants() {
+  }
+
+  getLeftDir() {
+    return this.leftJoystick.getDir();
+  }
+
+  getRightDir() {
+    return this.rightJoystick.getDir();
+  }
+
+  init(container) {
+    this.leftJoystick.init(container);
+    this.rightJoystick.init(container);
+  }
+
+  move(dt) {
+    this.leftJoystick.move(dt);
+    this.rightJoystick.move(dt);
+  }
+
+  draw(painter) {
+    this.leftJoystick.draw(painter);
+    this.rightJoystick.draw(painter);
+  }
+
+  onContainerResize(size) {
+    this.leftJoystick.onContainerResize(size);
+    this.rightJoystick.onContainerResize(size);
+  }
+
+  onTouchStart(id, pos, size) {
+    this.leftJoystick.onTouchStart(id, pos, size);
+    this.rightJoystick.onTouchStart(id, pos, size);
+    return false;
+  }
+
+  onTouchMove(id, pos, size) {
+    this.leftJoystick.onTouchMove(id, pos, size);
+    this.rightJoystick.onTouchMove(id, pos, size);
+    return false;
+  }
+
+  onTouchEnd(id, pos, size, cancel) {
+    this.leftJoystick.onTouchEnd(id, pos, size, cancel);
+    this.rightJoystick.onTouchEnd(id, pos, size, cancel);
+    return false;
+  }
+
+  onKeyPressed(key) {
+    this.leftJoystick.onKeyPressed(key);
+    this.rightJoystick.onKeyPressed(key);
+    return false;
+  }
+
+  onKeyReleased(key) {
+    this.leftJoystick.onKeyReleased(key);
+    this.rightJoystick.onKeyReleased(key);
+    return false;
+  }
+
+  toString() {
+  }
+
+  static create(drivers) {
+    let res = new GamePad();
+    res.leftJoystick = Joystick.create().setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h5 = s.height()*0.05;
+    let h30 = s.height()*0.3;
+    let size = FMath.clamp(h30, 1, s.width()*0.5-1.5*h5);
+    return Rect2.create(h5, s.height()-h5-size, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h20 = s.height()*0.2;
+    let size = FMath.clamp(h20, 1, s.width()*0.5-1.5*h5);
+    return Rect2.create(h2, s.height()-h5-size, size, size);
+  }
+}).setKeyCodeMatchers(KeyCodeMatchers.upperCharacter("W"), KeyCodeMatchers.upperCharacter("S"), KeyCodeMatchers.upperCharacter("A"), KeyCodeMatchers.upperCharacter("D"));
+    res.rightJoystick = Joystick.create().setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h5 = s.height()*0.05;
+    let h30 = s.height()*0.3;
+    let size = FMath.clamp(h30, 1, s.width()*0.5-1.5*h5);
+    return Rect2.create(s.width()-h5-size, s.height()-h5-size, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h20 = s.height()*0.2;
+    let size = FMath.clamp(h20, 1, s.width()*0.5-1.5*h5);
+    return Rect2.create(s.width()-h2-size, s.height()-h5-size, size, size);
+  }
+}).setKeyCodeMatchers(KeyCodeMatchers.upperCharacter("I"), KeyCodeMatchers.upperCharacter("K"), KeyCodeMatchers.upperCharacter("J"), KeyCodeMatchers.upperCharacter("L"));
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.GamePad = GamePad;
+class FreeCameraBehavior extends Behavior {
+  moveDirInput = "moveDir";
+  rotDirInput = "rotDir";
+  moveSpeed = 3;
+  rotSpeed = 1;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "FreeCameraBehavior";
+  }
+
+  guardInvariants() {
+  }
+
+  move(dt, inputs) {
+    let moveDir = inputs.getVec2(this.moveDirInput, Vec2.ZERO);
+    let rotDir = inputs.getVec2(this.rotDirInput, Vec2.ZERO);
+    let tc = this.actor().getComponent("TransformComponent");
+    let rot = tc.getRot();
+    if (!moveDir.equals(Vec2.ZERO)) {
+      let fwd = rot.rotate(Vec3.create(0, 0, -1)).normalize().scale(moveDir.y()*this.moveSpeed*dt);
+      let right = rot.rotate(Vec3.create(1, 0, 0)).normalize().scale(moveDir.x()*this.moveSpeed*dt);
+      tc.move(fwd.add(right));
+    }
+    if (!rotDir.equals(Vec2.ZERO)) {
+      let fwd = rot.rotate(Vec3.create(0, 0, -1)).normalize();
+      let fwdxz = Vec2.create(fwd.x(), fwd.z()).normalize();
+      let rotX = FMath.asin(fwd.y())+rotDir.y()*this.rotSpeed*dt;
+      let rotY = (fwdxz.x()>=0?-FMath.acos(-fwdxz.y()):FMath.acos(-fwdxz.y()))-rotDir.x()*this.rotSpeed*dt;
+      let rx = Quaternion.rot(1, 0, 0, rotX);
+      let ry = Quaternion.rot(0, 1, 0, rotY);
+      tc.setRot(ry.mul(rx));
+    }
+  }
+
+  static create() {
+    if (arguments.length===1&&arguments[0] instanceof ComponentKey) {
+      return FreeCameraBehavior.create_1_ComponentKey(arguments[0]);
+    }
+    else if (arguments.length===5&&arguments[0] instanceof ComponentKey&& typeof arguments[1]==="string"&& typeof arguments[2]==="string"&& typeof arguments[3]==="number"&& typeof arguments[4]==="number") {
+      return FreeCameraBehavior.create_5_ComponentKey_string_string_number_number(arguments[0], arguments[1], arguments[2], arguments[3], arguments[4]);
+    }
+    else {
+      throw new Error("ambiguous overload");
+    }
+  }
+
+  static create_1_ComponentKey(key) {
+    let res = new FreeCameraBehavior(key);
+    res.guardInvariants();
+    return res;
+  }
+
+  static create_5_ComponentKey_string_string_number_number(key, moveDirInput, rotDirInput, moveSpeed, rotSpeed) {
+    let res = new FreeCameraBehavior(key);
+    res.moveDirInput = moveDirInput;
+    res.rotDirInput = rotDirInput;
+    res.moveSpeed = moveSpeed;
+    res.rotSpeed = rotSpeed;
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.FreeCameraBehavior = FreeCameraBehavior;
 class BoxMeshFactory {
   constructor() {
   }
@@ -38927,467 +39128,19 @@ class BoxMeshFactory {
 
 }
 classRegistry.BoxMeshFactory = BoxMeshFactory;
-class PlayUis {
-  static ARROW_UP = UiComponentTrait.of("ARROW_UP");
-  static ARROW_DOWN = UiComponentTrait.of("ARROW_DOWN");
-  static ARROW_LEFT = UiComponentTrait.of("ARROW_LEFT");
-  static ARROW_RIGHT = UiComponentTrait.of("ARROW_RIGHT");
-  static BRAKE = UiComponentTrait.of("BRAKE");
-  static PUNCH = UiComponentTrait.of("PUNCH");
-  static WALK_RUN = UiComponentTrait.of("WALK_RUN");
-  constructor() {
-  }
-
-  getClass() {
-    return "PlayUis";
-  }
-
-  static createUiSizeFnc() {
-    return UiSizeFncs.identity();
-  }
-
-  static createDefaultStyler() {
-    let btnKey = UiComponentStyleKey.plain(UiComponentType.BUTTON);
-    let xsBtnKey = btnKey.plusTrait(UiComponentTrait.XS);
-    let toggleBtnKey = UiComponentStyleKey.plain(UiComponentType.TOGGLE_BUTTON);
-    let xsToggleBtnKey = toggleBtnKey.plusTrait(UiComponentTrait.XS);
-    return DefaultUiStyler.create().setH1Font(FontId.of("kenny-thick-30")).setH2Font(FontId.of("kenny-thick-26")).setH3Font(FontId.of("kenny-thick-24")).setExtraLargeTextFont(FontId.of("kenny-mini-22")).setLargeTextFont(FontId.of("kenny-mini-20")).setMediumTextFont(FontId.of("kenny-mini-18")).setSmallTextFont(FontId.of("kenny-mini-16")).setButtonLabelFont(FontId.of("kenny-mini-18")).setFieldLabelFont(FontId.of("kenny-mini-16")).setFieldValueFont(FontId.of("kenny-mini-16")).setSelectItemTextFont(FontId.of("kenny-mini-18")).setSelectItemHeight(20).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_UP), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-up-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-up-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-up-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_DOWN), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-down-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-down-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-down-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_LEFT), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-left-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-left-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-left-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_RIGHT), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-right-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-right-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-right-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(btnKey.plusTrait(UiComponentTrait.S), btnKey.plusTrait(PlayUis.BRAKE), UiComponentStyle.create())).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.PUNCH), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-punch-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-punch-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-punc-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsToggleBtnKey, toggleBtnKey.plusTrait(PlayUis.WALK_RUN), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.OFF_TEXTURE, TextureId.of("button-walk-up"), UiComponentStylePropertyKey.ON_TEXTURE, TextureId.of("button-run-down")))));
-  }
-
-  static create916Panel() {
-    return Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setClipRegion(false).setRegionFnc((t) => {
-  if (t.aspect()>9/16) {
-    return Rect2.create(t.width()/2-(t.height()*9/16)/2, 0, t.height()*9/16, t.height());
-  }
-  else {
-    return Rect2.create(0, 0, t.width(), t.height());
-  }
-});
-  }
-
-  static createExitButton(action) {
-    return Button.create().addTrait(UiComponentTrait.CROSS).setRegionFnc(UiRegionFncs.rightTop(30, 0, 30, 30)).addOnClickAction(action);
-  }
-
-  static createPauseButton(action) {
-    return Button.create().addTrait(UiComponentTrait.HAMBURGER).setRegionFnc(UiRegionFncs.rightTop(30, 0, 30, 30)).addOnClickAction(action);
-  }
-
-}
-classRegistry.PlayUis = PlayUis;
-class CharacterController extends UiComponent {
-  joystick;
-  runButton;
-  punchButton;
-  constructor() {
-    super();
-  }
-
-  getClass() {
-    return "CharacterController";
-  }
-
-  guardInvariants() {
-  }
-
-  getDir() {
-    return this.joystick.getDir();
-  }
-
-  isRun() {
-    return this.runButton.isToggledOn();
-  }
-
-  isPunch() {
-    return this.punchButton.isDown();
-  }
-
-  init(container) {
-    this.joystick.init(container);
-    this.runButton.init(container);
-    this.punchButton.init(container);
-  }
-
-  move(dt) {
-    this.joystick.move(dt);
-    this.runButton.move(dt);
-    this.punchButton.move(dt);
-  }
-
-  draw(painter) {
-    this.joystick.draw(painter);
-    this.runButton.draw(painter);
-    this.punchButton.draw(painter);
-  }
-
-  onContainerResize(size) {
-    this.joystick.onContainerResize(size);
-    this.runButton.onContainerResize(size);
-    this.punchButton.onContainerResize(size);
-  }
-
-  onTouchStart(id, pos, size) {
-    this.joystick.onTouchStart(id, pos, size);
-    this.runButton.onTouchStart(id, pos, size);
-    this.punchButton.onTouchStart(id, pos, size);
-    return false;
-  }
-
-  onTouchMove(id, pos, size) {
-    this.joystick.onTouchMove(id, pos, size);
-    this.runButton.onTouchMove(id, pos, size);
-    this.punchButton.onTouchMove(id, pos, size);
-    return false;
-  }
-
-  onKeyPressed(key) {
-    this.joystick.onKeyPressed(key);
-    this.runButton.onKeyPressed(key);
-    this.punchButton.onKeyPressed(key);
-    return false;
-  }
-
-  onKeyReleased(key) {
-    this.joystick.onKeyReleased(key);
-    this.runButton.onKeyReleased(key);
-    this.punchButton.onKeyReleased(key);
-    return false;
-  }
-
-  onTouchEnd(id, pos, size, cancel) {
-    this.joystick.onTouchEnd(id, pos, size, cancel);
-    this.runButton.onTouchEnd(id, pos, size, cancel);
-    this.punchButton.onTouchEnd(id, pos, size, cancel);
-    return false;
-  }
-
-  toString() {
-  }
-
-  static create(drivers) {
-    Guard.beTrue(drivers.isDriverAvailable("TouchDriver"), "touch driver is not available");
-    let res = new CharacterController();
-    res.joystick = Joystick.create().setRegionFnc((s) => {
-  if (s.width()>s.height()) {
-    let h5 = s.height()*0.05;
-    let h30 = s.height()*0.3;
-    let size = FMath.clamp(h30, 1, s.width()*0.5-1.5*h5);
-    return Rect2.create(h5, s.height()-h5-size, size, size);
-  }
-  else {
-    let h2 = s.height()*0.02;
-    let h5 = s.height()*0.05;
-    let h20 = s.height()*0.2;
-    let size = FMath.clamp(h20, 1, s.width()*0.5-1.5*h5);
-    return Rect2.create(h2, s.height()-h5-size, size, size);
-  }
-}).setKeyCodeMatchers(KeyCodeMatchers.arrowUpOrW(), KeyCodeMatchers.arrowDownOrS(), KeyCodeMatchers.arrowLeftOrA(), KeyCodeMatchers.arrowRightOrD());
-    res.runButton = ToggleButton.create().addTrait(PlayUis.WALK_RUN).setRegionFnc((s) => {
-  if (s.width()>s.height()) {
-    let h5 = s.height()*0.05;
-    let h7 = s.height()*0.07;
-    let h15 = s.height()*0.15;
-    let h20 = s.height()*0.2;
-    let punchSize = FMath.clamp(h20, 1, s.width()*0.25-h5);
-    let size = FMath.clamp(h15, 1, s.width()*0.25-h7);
-    return Rect2.create(s.width()-punchSize-2*h5-size, s.height()-h5-size, size, size);
-  }
-  else {
-    let h2 = s.height()*0.02;
-    let h5 = s.height()*0.05;
-    let h7 = s.height()*0.07;
-    let h15 = s.height()*0.15;
-    let h20 = s.height()*0.2;
-    let punchSize = FMath.clamp(h20, 1, s.width()*0.25-h5);
-    let size = FMath.clamp(h15, 1, s.width()*0.25-h7);
-    return Rect2.create(s.width()-punchSize-2*h2-size, s.height()-h5-size, size, size);
-  }
-}).setKeyCodeMatcher(KeyCodeMatchers.shift());
-    res.punchButton = Button.create().addTrait(PlayUis.PUNCH).setRegionFnc(UiRegionFncs.rightBottom(200, 220, 150, 150)).setRegionFnc((s) => {
-  if (s.width()>s.height()) {
-    let h5 = s.height()*0.05;
-    let h20 = s.height()*0.2;
-    let size = FMath.clamp(h20, 1, s.width()*0.25-h5);
-    return Rect2.create(s.width()-h5-size, s.height()-h5-size, size, size);
-  }
-  else {
-    let h2 = s.height()*0.02;
-    let h5 = s.height()*0.05;
-    let h20 = s.height()*0.2;
-    let size = FMath.clamp(h20, 1, s.width()*0.25-h5);
-    return Rect2.create(s.width()-h2-size, s.height()-h5-size, size, size);
-  }
-}).setKeyCodeMatcher(KeyCodeMatchers.control());
-    res.guardInvariants();
-    return res;
-  }
-
-}
-classRegistry.CharacterController = CharacterController;
-class HumanCharacterBehavior extends Behavior {
-  static JOYSTICK_SENSITIVITY = 1e-5;
-  static IDLE = MeshAnimationKey.of("idle");
-  static WALK = MeshAnimationKey.of("walk");
-  static RUN = MeshAnimationKey.of("jog-forward");
-  cameraId;
-  respawnPos = Vec3.create(0, 1, 0);
-  fallLimit = -20;
-  transform;
-  model;
-  rigidBody;
-  groundedCollider;
-  animationPlayer;
-  grounded = false;
-  walkForce = 16;
-  runForce = 45;
-  airForce = 5;
-  groundedMaxYDiff = 0.3;
-  groundFriction = 10;
-  airFriction = 3;
-  turnSpeed = 3*FMath.PI;
-  turn = 0;
-  constructor(key) {
-    super(key);
-  }
-
-  getClass() {
-    return "HumanCharacterBehavior";
-  }
-
-  guardInvariants() {
-  }
-
-  init() {
-    this.transform = this.actor().getComponent("TransformComponent");
-    this.model = this.actor().getComponent("ModelComponent");
-    this.rigidBody = this.actor().getComponent("RigidBodyComponent");
-    this.groundedCollider = this.actor().getComponentByKey("ColliderComponent", ComponentKey.BODY_COLLIDER);
-  }
-
-  move(dt, inputs) {
-    if (this.transform.getPos().y()<this.fallLimit) {
-      this.transform.setPos(this.respawnPos);
-      this.rigidBody.setVelocity(Vec3.ZERO);
-      this.rigidBody.setAngularVelocity(Vec3.ZERO);
-    }
-    this.updateGrounded();
-    let friction = this.grounded?this.groundFriction:this.airFriction;
-    this.rigidBody.applyForce(this.transform.getPos(), Vec3.create(-friction*this.rigidBody.getMass()*this.rigidBody.getVelocity().x(), 0, -friction*this.rigidBody.getMass()*this.rigidBody.getVelocity().z()));
-    let dir = inputs.getVec2("dir", Vec2.ZERO);
-    let run = inputs.getBoolean("run", false);
-    if (dir.mag()<HumanCharacterBehavior.JOYSTICK_SENSITIVITY) {
-      this.animationPlayer.play(HumanCharacterBehavior.IDLE, MeshAnimationPlayConfig.PLAY);
-    }
-    else {
-      this.animationPlayer.play(run?HumanCharacterBehavior.RUN:HumanCharacterBehavior.WALK, MeshAnimationPlayConfig.PLAY);
-      let ndir = dir.normalize();
-      let camFwd = this.getCameraForward();
-      let wx = camFwd.x()*ndir.y()-camFwd.z()*ndir.x();
-      let wz = camFwd.z()*ndir.y()+camFwd.x()*ndir.x();
-      let force = this.grounded?(run?this.runForce:this.walkForce):this.airForce;
-      this.rigidBody.applyForce(this.transform.getPos(), Vec3.create(wx, 0, wz).scale(force*this.rigidBody.getMass()));
-      this.updateTurn(FMath.atan2(-wx, -wz), dt);
-    }
-    let step = this.animationPlayer.move(dt);
-    this.model.setInterpolation(step.getInterpolation()).setPose(step.getPose());
-    this.transform.setRot(Quaternion.rotY(this.turn));
-    if (this.grounded&&step.getKey().equals(HumanCharacterBehavior.IDLE)) {
-      this.rigidBody.setVelocity(Vec3.create(0, FMath.min(0, this.rigidBody.getVelocity().y()), 0));
-      this.rigidBody.setAngularVelocity(Vec3.ZERO);
-    }
-  }
-
-  getCameraForward() {
-    if (this.cameraId==null||!this.world().actors().exists(this.cameraId)) {
-      return Vec3.create(0, 0, -1);
-    }
-    let camPos = this.world().actors().get(this.cameraId).getComponent("TransformComponent").getPos();
-    let pos = this.transform.getPos();
-    let dx = pos.x()-camPos.x();
-    let dz = pos.z()-camPos.z();
-    let mag = FMath.sqrt(dx*dx+dz*dz);
-    if (mag<1e-3) {
-      return Vec3.create(0, 0, -1);
-    }
-    return Vec3.create(dx/mag, 0, dz/mag);
-  }
-
-  setCameraId(cameraId) {
-    this.cameraId = cameraId;
-    return this;
-  }
-
-  setRespawnPos(respawnPos) {
-    Guard.notNull(respawnPos, "respawnPos cannot be null");
-    this.respawnPos = respawnPos;
-    return this;
-  }
-
-  updateTurn(targetTurn, dt) {
-    let diff = targetTurn-this.turn;
-    while (diff>FMath.PI) {
-      diff = diff-2*FMath.PI;
-    }
-    while (diff<-FMath.PI) {
-      diff = diff+2*FMath.PI;
-    }
-    let maxdTurn = dt*this.turnSpeed;
-    if (FMath.abs(diff)<=maxdTurn) {
-      this.turn = targetTurn;
-    }
-    else {
-      this.turn = this.turn+FMath.signum(diff)*maxdTurn;
-    }
-    if (this.turn>FMath.PI) {
-      this.turn = this.turn-2*FMath.PI;
-    }
-    if (this.turn<-FMath.PI) {
-      this.turn = this.turn+2*FMath.PI;
-    }
-  }
-
-  updateGrounded() {
-    let pos = this.transform.getPos();
-    let bestGroundY = pos.y()+2;
-    let contacts = this.world().collisions().getColliderContacts(this.groundedCollider);
-    for (let cont of contacts) {
-      if (cont.getColliderB().getLayer().equals(CollisionLayer.WORLD)) {
-        for (let cp of cont.getContactPoints()) {
-          if (cp.getPosA().y()<bestGroundY) {
-            bestGroundY = cp.getPosA().y();
-          }
-        }
-      }
-    }
-    this.grounded = bestGroundY<pos.y()+this.groundedMaxYDiff;
-  }
-
-  static create(key, animations) {
-    let res = new HumanCharacterBehavior(key);
-    res.animationPlayer = MeshAnimationPlayer.create(animations, HumanCharacterBehavior.IDLE);
-    res.guardInvariants();
-    return res;
-  }
-
-}
-classRegistry.HumanCharacterBehavior = HumanCharacterBehavior;
-class ThirdPersonCameraBehavior extends Behavior {
-  static LOCAL_FWD = Vec3.create(0, 0, -1);
-  targetId;
-  distance = 5.5;
-  height = 2.6;
-  lookAtHeight = 1.4;
-  followSpeed = 2.5;
-  followFullSpeed = 2;
-  posSmoothing = 10;
-  transform;
-  yaw = 0;
-  focus = null;
-  constructor(key) {
-    super(key);
-  }
-
-  getClass() {
-    return "ThirdPersonCameraBehavior";
-  }
-
-  guardInvariants() {
-  }
-
-  init() {
-    this.transform = this.actor().getComponent("TransformComponent");
-  }
-
-  lateMove(dt, inputs) {
-    if (!this.world().actors().exists(this.targetId)) {
-      return ;
-    }
-    let target = this.world().actors().get(this.targetId);
-    let targetTc = target.getComponent("TransformComponent");
-    let targetPos = targetTc.getPos();
-    let fwd = targetTc.toGlobalRot(ThirdPersonCameraBehavior.LOCAL_FWD);
-    let heading = FMath.atan2(-fwd.x(), -fwd.z());
-    if (this.focus==null) {
-      this.focus = targetPos;
-      this.yaw = heading;
-    }
-    else {
-      this.focus = this.focus.interpolate(targetPos, 1-FMath.pow(FMath.E, -this.posSmoothing*dt));
-      let speed = 0;
-      let rb = target.getComponentNonStrict("RigidBodyComponent");
-      if (rb!=null) {
-        let vel = rb.getVelocity();
-        speed = FMath.sqrt(vel.x()*vel.x()+vel.z()*vel.z());
-      }
-      let speedFactor = FMath.clamp(speed/this.followFullSpeed, 0, 1);
-      let diff = this.wrapAngle(heading-this.yaw);
-      this.yaw = this.wrapAngle(this.yaw+this.followSpeed*FMath.sin(diff)*speedFactor*dt);
-    }
-    let pos = Vec3.create(this.focus.x()+FMath.sin(this.yaw)*this.distance, this.focus.y()+this.height, this.focus.z()+FMath.cos(this.yaw)*this.distance);
-    let lookAt = Vec3.create(this.focus.x(), this.focus.y()+this.lookAtHeight, this.focus.z());
-    this.transform.lookAt(pos, lookAt, Vec3.create(0, 1, 0));
-  }
-
-  getYaw() {
-    return this.yaw;
-  }
-
-  setDistance(distance) {
-    this.distance = distance;
-    return this;
-  }
-
-  setHeight(height) {
-    this.height = height;
-    return this;
-  }
-
-  setFollowSpeed(followSpeed) {
-    this.followSpeed = followSpeed;
-    return this;
-  }
-
-  wrapAngle(a) {
-    let res = a;
-    while (res>FMath.PI) {
-      res = res-2*FMath.PI;
-    }
-    while (res<-FMath.PI) {
-      res = res+2*FMath.PI;
-    }
-    return res;
-  }
-
-  static create(key, targetId) {
-    let res = new ThirdPersonCameraBehavior(key);
-    res.targetId = targetId;
-    res.guardInvariants();
-    return res;
-  }
-
-}
-classRegistry.ThirdPersonCameraBehavior = ThirdPersonCameraBehavior;
-class WorldApp01 extends TyracornScreen {
-  static WORLD_HALF_SIZE = 250;
-  static NUM_SHAPES = 400;
-  static NUM_HILLS = 30;
-  static WALL_HEIGHT = 4;
-  static FREE_RADIUS = 8;
-  static FOG_COLOR = Rgb.create(0.54, 0.62, 0.68);
+class BasicApp18 extends TyracornScreen {
   time = 0;
   world;
-  worldComponent;
-  fogMode = 0;
   inputs = InputCache.create();
   ui;
-  controller;
+  gamePad;
   paused = false;
   constructor() {
     super();
   }
 
   getClass() {
-    return "WorldApp01";
+    return "BasicApp18";
   }
 
   move(drivers, screenManager, dt) {
@@ -39409,8 +39162,8 @@ class WorldApp01 extends TyracornScreen {
     }
     gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
     if (!this.paused) {
-      this.inputs.put("dir", this.controller.getDir());
-      this.inputs.put("run", this.controller.isRun());
+      this.inputs.put("moveDir", this.gamePad.getLeftDir());
+      this.inputs.put("rotDir", this.gamePad.getRightDir());
       this.world.move(dt, this.inputs);
     }
     this.world.render(RenderRequest.NORMAL);
@@ -39423,130 +39176,56 @@ class WorldApp01 extends TyracornScreen {
 
   load(drivers, screenManager, properties) {
     let assets = drivers.getDriver("AssetManager");
-    return Dut.list(assets.resolveAsync(Path.of("asset:packages/ui")), assets.resolveAsync(Path.of("asset:packages/primitives.tap")), assets.resolveAsync(Path.of("asset:packages/skybox.tap")), assets.resolveAsync(Path.of("asset:packages/characters/base-human.tap")));
+    return Dut.list(assets.resolveAsync(Path.of("asset:packages/ui")), assets.resolveAsync(Path.of("asset:packages/primitives.tap")), assets.resolveAsync(Path.of("asset:packages/skybox.tap")));
   }
 
   init(drivers, screenManager, properties) {
     let assets = drivers.getDriver("AssetManager");
     Fonts.prepareScaledFonts(assets, Dut.set(10, 12, 14, 16, 18, 20, 22, 24, 26, 30));
-    assets.put(MaterialId.of("world.ground"), Material.fromColors(Rgb.create(0.10, 0.14, 0.08), Rgb.create(0.30, 0.42, 0.22), Rgb.gray(0.05), 4));
-    assets.put(MaterialId.of("world.hill-0"), Material.fromColors(Rgb.create(0.09, 0.13, 0.07), Rgb.create(0.27, 0.40, 0.20), Rgb.gray(0.05), 4));
-    assets.put(MaterialId.of("world.hill-1"), Material.fromColors(Rgb.create(0.11, 0.13, 0.07), Rgb.create(0.36, 0.42, 0.22), Rgb.gray(0.05), 4));
-    assets.put(MaterialId.of("world.hill-2"), Material.fromColors(Rgb.create(0.10, 0.11, 0.09), Rgb.create(0.33, 0.36, 0.30), Rgb.gray(0.05), 4));
-    assets.put(MaterialId.of("world.wall"), Material.fromColors(Rgb.gray(0.15), Rgb.gray(0.45), Rgb.gray(0.1), 8));
-    assets.put(MaterialId.of("world.brass"), Material.BRASS);
-    assets.put(MaterialId.of("world.bronze"), Material.BRONZE);
-    assets.put(MaterialId.of("world.chrome"), Material.CHROME);
-    assets.put(MaterialId.of("world.copper"), Material.COPPER);
-    assets.put(MaterialId.of("world.gold"), Material.GOLD);
-    assets.put(MaterialId.of("world.silver"), Material.SILVER);
-    assets.put(MaterialId.of("world.plastic"), Material.WHITE_PLASTIC);
-    let shapeMaterials = Dut.list(MaterialId.of("world.brass"), MaterialId.of("world.bronze"), MaterialId.of("world.chrome"), MaterialId.of("world.copper"), MaterialId.of("world.gold"), MaterialId.of("world.silver"), MaterialId.of("world.plastic"));
-    let boxMeshId = MeshId.of("world.box");
-    assets.put(boxMeshId, BoxMeshFactory.modelBox());
-    let sphereMeshId = assets.get("Model", ModelId.of("sphere")).getParts().get(0).getMesh();
-    let groundModelId = ModelId.of("world.ground");
-    assets.put(groundModelId, Model.simple(boxMeshId, MaterialId.of("world.ground")));
-    let wallModelId = ModelId.of("world.wall");
-    assets.put(wallModelId, Model.simple(boxMeshId, MaterialId.of("world.wall")));
-    for (let i = 0; i<shapeMaterials.size(); ++i) {
-      assets.put(ModelId.of("world.box-"+i), Model.simple(boxMeshId, shapeMaterials.get(i)));
-      assets.put(ModelId.of("world.sphere-"+i), Model.simple(sphereMeshId, shapeMaterials.get(i)));
-    }
-    let wallColMatId = PhysicalMaterialId.of("world.wall");
-    assets.put(wallColMatId, PhysicalMaterial.simple(0.3, 1.8, 1.8));
-    let charColMatId = PhysicalMaterialId.of("world.character");
-    assets.put(charColMatId, PhysicalMaterial.create(0, PhysicalMaterialCombineType.MIN, 0, 0, PhysicalMaterialCombineType.MIN));
-    let hills = new ArrayList();
-    let hillHulls = new ArrayList();
-    let hillRots = new ArrayList();
-    while (hills.size()<WorldApp01.NUM_HILLS) {
-      let r = Randoms.nextFloat(12, 35);
-      let x = Randoms.nextFloat(-WorldApp01.WORLD_HALF_SIZE+r+10, WorldApp01.WORLD_HALF_SIZE-r-10);
-      let z = Randoms.nextFloat(-WorldApp01.WORLD_HALF_SIZE+r+10, WorldApp01.WORLD_HALF_SIZE-r-10);
-      if (x*x+z*z<(r+WorldApp01.FREE_RADIUS)*(r+WorldApp01.FREE_RADIUS)) {
-        continue;
-      }
-      let h = r*Randoms.nextFloat(0.12, 0.28);
-      let idx = hills.size();
-      let name = "hill-"+idx;
-      let hull = WorldApp01.hillHull(r, h, 5, 14);
-      let hillMeshId = MeshId.of("world."+name);
-      assets.put(hillMeshId, WorldApp01.createConvexMesh(hull));
-      assets.put(ModelId.of("world."+name), Model.simple(hillMeshId, MaterialId.of("world.hill-"+(idx%3))));
-      hills.add(Vec3.create(x, z, r));
-      hillHulls.add(hull);
-      hillRots.add(Randoms.nextFloat(0, FMath.PI*2));
-    }
+    let tyracornTextureId = TextureId.of("tyracorn");
+    let transparentTex1Id = TextureId.of("transparent-texture-1");
+    let transparentTex1 = Texture.rgbaFloatValues(4, 4, 0, 0, 0, 0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5);
+    let transparentTex2Id = TextureId.of("transparent-texture-2");
+    let transparentTex2 = Texture.rgbaFloatValues(4, 4, 0, 0, 0, 0.4, 0, 0, 0, 0.4, 0, 0, 0, 0.4, 0, 0, 0, 0.4, 0, 0, 0, 0.4, 0, 0, 0, 0.4, 0, 0, 0, 0.4, 0, 0, 0, 0.4, 0, 0, 0, 0.4, 0, 0, 0, 0.4, 0, 0, 0, 0.4, 0, 0, 0, 0.4, 0, 0, 0, 0.4, 0, 0, 0, 0.4, 0, 0, 0, 0.4, 0, 0, 0, 0.4);
+    assets.put(transparentTex1Id, transparentTex1);
+    assets.put(transparentTex2Id, transparentTex2);
+    assets.put(MaterialId.of("brass"), Material.BRASS);
+    assets.put(MaterialId.of("copper"), Material.COPPER);
+    assets.put(MaterialId.of("gold"), Material.GOLD);
+    assets.put(MeshId.of("modelBox"), BoxMeshFactory.modelBox());
+    let groundModel = Model.simple(MeshId.of("modelBox"), MaterialId.of("copper"));
+    let groundModelId = ModelId.of("ground");
+    assets.put(groundModelId, groundModel);
+    assets.put(MaterialId.of("tyracorn-mask"), Material.SILVER.withAlphaMode(MaterialAlphaMode.MASK).plusTexture(TextureAttachment.alpha(tyracornTextureId)).plusTexture(TextureAttachment.diffuse(tyracornTextureId)));
+    let tyracornMaskBox = Model.simple(MeshId.of("modelBox"), MaterialId.of("tyracorn-mask"));
+    let tyracornMaskBoxModelId = ModelId.of("tyracorn-mask-box");
+    assets.put(tyracornMaskBoxModelId, tyracornMaskBox);
+    assets.put(MaterialId.of("siver-blend"), Material.SILVER.withAlphaMode(MaterialAlphaMode.BLEND).plusTexture(TextureAttachment.alpha(transparentTex1Id)));
+    let silverBlendBox = Model.simple(MeshId.of("modelBox"), MaterialId.of("siver-blend"));
+    let silverBlendBoxModelId = ModelId.of("silver-blend-box");
+    assets.put(silverBlendBoxModelId, silverBlendBox);
+    assets.put(MaterialId.of("gold-blend"), Material.GOLD.withAlphaMode(MaterialAlphaMode.BLEND).plusTexture(TextureAttachment.alpha(transparentTex2Id)));
+    let goldBlendBox = Model.simple(MeshId.of("modelBox"), MaterialId.of("gold-blend"));
+    let goldBlendBoxModelId = ModelId.of("gold-blend-box");
+    assets.put(goldBlendBoxModelId, goldBlendBox);
     this.world = RigidBodyWorld.create(drivers);
-    this.worldComponent = WorldComponent.create(ComponentKey.WORLD).setGravity(Vec3.create(0, -9.81, 0)).setDrag(0.5).setAngularDrag(0.5).setBoundary(Aabb3.create(-WorldApp01.WORLD_HALF_SIZE-50, -50, -WorldApp01.WORLD_HALF_SIZE-50, WorldApp01.WORLD_HALF_SIZE+50, 100, WorldApp01.WORLD_HALF_SIZE+50));
-    this.applyFogMode();
-    let worldActor = Actor.create("world").setName("world").addComponent(this.worldComponent);
+    let worldActor = Actor.create("world").setName("world").addComponent(WorldComponent.create(ComponentKey.WORLD).setGravity(Vec3.create(0, -9.81, 0)).setDrag(0.5).setAngularDrag(0.5).setBoundary(Aabb3.create(-30, -30, -30, 30, 30, 30)));
     this.world.actors().add(ActorId.ROOT, worldActor);
-    let skybox = Actor.create("skybox").setName("skybox").addComponent(TransformComponent.create(ComponentKey.TRANSFORM)).addComponent(SkyboxComponent.create(ComponentKey.SKYBOX).setModelId(ModelId.of("skybox-1")).setTransform(Mat44.scale(300, 300, 300))).addComponent(AutoRotateComponent.create(ComponentKey.AUTO_ROTATE).setAngularVelocity(Vec3.create(0, 0.02, 0)));
+    let skybox = Actor.create("skybox").setName("skybox").addComponent(TransformComponent.create(ComponentKey.TRANSFORM)).addComponent(SkyboxComponent.create(ComponentKey.SKYBOX).setModelId(ModelId.of("skybox-1")).setTransform(Mat44.scale(300, 300, 300))).addComponent(AutoRotateComponent.create(ComponentKey.AUTO_ROTATE).setAngularVelocity(Vec3.create(0, 0.1, 0)));
     this.world.actors().add(ActorId.ROOT, skybox);
-    let ground = Actor.create("ground").setName("ground").addComponent(TransformComponent.create(ComponentKey.TRANSFORM)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.trans(0, -0.5, 0).mul(Mat44.scale(WorldApp01.WORLD_HALF_SIZE*2, 1, WorldApp01.WORLD_HALF_SIZE*2)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(WorldApp01.WORLD_HALF_SIZE*2, 2, WorldApp01.WORLD_HALF_SIZE*2)).setPos(Vec3.create(0, -1, 0)).setMaterialId(wallColMatId));
+    let ground = Actor.create("ground").setName("ground").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 0, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.trans(0, -0.5, 0).mul(Mat44.scale(20, 1, 20))));
     this.world.actors().add(ActorId.ROOT, ground);
-    let wallLen = WorldApp01.WORLD_HALF_SIZE*2+2;
-    this.world.actors().add(ActorId.ROOT, this.createStaticShape("wall-north", wallModelId, ColliderShape.BOX, Vec3.create(0, WorldApp01.WALL_HEIGHT/2, -WorldApp01.WORLD_HALF_SIZE-0.5), 0, Vec3.create(wallLen, WorldApp01.WALL_HEIGHT, 1), wallColMatId));
-    this.world.actors().add(ActorId.ROOT, this.createStaticShape("wall-south", wallModelId, ColliderShape.BOX, Vec3.create(0, WorldApp01.WALL_HEIGHT/2, WorldApp01.WORLD_HALF_SIZE+0.5), 0, Vec3.create(wallLen, WorldApp01.WALL_HEIGHT, 1), wallColMatId));
-    this.world.actors().add(ActorId.ROOT, this.createStaticShape("wall-west", wallModelId, ColliderShape.BOX, Vec3.create(-WorldApp01.WORLD_HALF_SIZE-0.5, WorldApp01.WALL_HEIGHT/2, 0), 0, Vec3.create(1, WorldApp01.WALL_HEIGHT, wallLen), wallColMatId));
-    this.world.actors().add(ActorId.ROOT, this.createStaticShape("wall-east", wallModelId, ColliderShape.BOX, Vec3.create(WorldApp01.WORLD_HALF_SIZE+0.5, WorldApp01.WALL_HEIGHT/2, 0), 0, Vec3.create(1, WorldApp01.WALL_HEIGHT, wallLen), wallColMatId));
-    for (let i = 0; i<hills.size(); ++i) {
-      let hill = hills.get(i);
-      let name = "hill-"+i;
-      this.world.actors().add(ActorId.ROOT, this.createConvexShape(name, ModelId.of("world."+name), hillHulls.get(i), Vec3.create(hill.x(), -0.15, hill.y()), hillRots.get(i), wallColMatId));
-    }
-    let placed = 0;
-    while (placed<WorldApp01.NUM_SHAPES) {
-      let x = Randoms.nextFloat(-WorldApp01.WORLD_HALF_SIZE+5, WorldApp01.WORLD_HALF_SIZE-5);
-      let z = Randoms.nextFloat(-WorldApp01.WORLD_HALF_SIZE+5, WorldApp01.WORLD_HALF_SIZE-5);
-      if (x*x+z*z<WorldApp01.FREE_RADIUS*WorldApp01.FREE_RADIUS) {
-        continue;
-      }
-      if (this.isInsideHill(hills, x, z, 3)) {
-        continue;
-      }
-      let matIdx = FMath.trunc(Randoms.nextFloat(0, shapeMaterials.size()-0.001));
-      let rotY = Randoms.nextFloat(0, FMath.PI*2);
-      let kind = Randoms.nextFloat(0, 1);
-      let id = "shape-"+placed;
-      if (kind<0.45) {
-        let sx = Randoms.nextFloat(1, 6);
-        let sy = Randoms.nextFloat(1, 5);
-        let sz = Randoms.nextFloat(1, 6);
-        this.world.actors().add(ActorId.ROOT, this.createStaticShape(id, ModelId.of("world.box-"+matIdx), ColliderShape.BOX, Vec3.create(x, sy/2, z), rotY, Vec3.create(sx, sy, sz), wallColMatId));
-      }
-      else if (kind<0.75) {
-        let s = Randoms.nextFloat(0.8, 2.5);
-        let h = Randoms.nextFloat(6, 18);
-        this.world.actors().add(ActorId.ROOT, this.createStaticShape(id, ModelId.of("world.box-"+matIdx), ColliderShape.BOX, Vec3.create(x, h/2, z), rotY, Vec3.create(s, h, s), wallColMatId));
-      }
-      else {
-        let r = Randoms.nextFloat(0.8, 4);
-        this.world.actors().add(ActorId.ROOT, this.createStaticShape(id, ModelId.of("world.sphere-"+matIdx), ColliderShape.SPHERE, Vec3.create(x, r*0.6, z), rotY, Vec3.create(r, r, r), wallColMatId));
-      }
-      ++placed;
-    }
-    let light = Actor.create("light").setName("light").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(10, 25, 15), Vec3.create(0, 0, 0), Vec3.create(1, 0, 0))).addComponent(LightComponent.create(ComponentKey.LIGHT_1).setType(LightType.DIRECTIONAL).setShadow(true).setDirShadowMapStrategy(DirShadowMapStrategy.createCascade()).setAmbient(Rgb.gray(0.45)).setDiffuse(Rgb.gray(0.6)).setSpecular(Rgb.WHITE));
+    let light = Actor.create("light").setName("light").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(4, 10, 10), Vec3.create(0, 0, 0), Vec3.create(1, 0, 0))).addComponent(LightComponent.create(ComponentKey.LIGHT_1).setType(LightType.DIRECTIONAL).setShadow(true).setAmbient(Rgb.gray(0.5)).setDiffuse(Rgb.gray(0.5)).setSpecular(Rgb.WHITE).setShadowMapStrategy(ShadowMapStrategy.createManual(80, 80, 0, 20)));
     this.world.actors().add(ActorId.ROOT, light);
-    let camera = Actor.create("camera").setName("camera").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(0, 5, 7), Vec3.create(0.0, 1.0, 0.0), Vec3.create(0, 1, 0))).addComponent(CameraComponent.create(ComponentKey.CAMERA).setPersp(FMath.toRadians(60), 1, 0.3, 150.0)).addComponent(CameraFovyComponent.create(ComponentKey.CAMERA_FOVY)).addComponent(ThirdPersonCameraBehavior.create(ComponentKey.CAMERA_CONTROLLER, ActorId.of("character")).setDistance(5.5).setHeight(2.6).setFollowSpeed(2.5));
+    let camera = Actor.create("camera").setName("camera").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(0, 4, 5), Vec3.create(0.0, 0.0, 0.0), Vec3.create(0, 1, 0))).addComponent(CameraComponent.create(ComponentKey.CAMERA).setPersp(FMath.toRadians(60), 1, 0.5, 100.0)).addComponent(FreeCameraBehavior.create(ComponentKey.random(), "moveDir", "rotDir", 5, 1)).addComponent(CameraFovyComponent.create(ComponentKey.CAMERA_FOVY));
     this.world.actors().add(ActorId.ROOT, camera);
-    let animations = assets.get("MeshAnimationCollection", MeshAnimationCollectionId.of("base-human"));
-    let characterModel = assets.get("Model", ModelId.of("base-human"));
-    let character = Actor.create("character").setName("character").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 0.5, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(ModelId.of("base-human")).setTransform(Mat44.rotY(FMath.PI)).setPose(characterModel.getArmature().getBasePose())).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setMass(70).setRotationLock(true).setKinematic(false)).addComponent(ColliderComponent.create(ComponentKey.BODY_COLLIDER).setLayer(CollisionLayer.OBJECT).setPos(Vec3.create(0, 0.9, 0)).setShape(ColliderShape.CAPSULE).setRadius(0.35).setHeight(1.8).setMaterialId(charColMatId)).addComponent(HumanCharacterBehavior.create(ComponentKey.random(), animations).setCameraId(ActorId.of("camera")).setRespawnPos(Vec3.create(0, 1, 0)));
-    this.world.actors().add(ActorId.ROOT, character);
+    this.world.actors().add(ActorId.ROOT, Actor.create("tyracorn-mask-box").setName("tyracorn-mask-box").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 0, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(tyracornMaskBoxModelId).setTransform(Mat44.trans(0, 0.5, 0))));
+    this.world.actors().add(ActorId.ROOT, Actor.create("silver-blend-box").setName("silver-blend-box").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 0, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(silverBlendBoxModelId).setTransform(Mat44.trans(1.5, 0.5, 0))));
+    this.world.actors().add(ActorId.ROOT, Actor.create("gold-blend-box").setName("gold-blend-box").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 0, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(goldBlendBoxModelId).setTransform(Mat44.trans(1.5, 0.5, -1.5))));
     this.ui = StretchUi.create(PlayUis.createUiSizeFnc()).setStyler(PlayUis.createDefaultStyler());
-    let fogBtn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.leftTop(10, 10, 180, 30)).setText(this.getFogModeName());
-    fogBtn.addOnClickAction((evtSource) => {
-  this.fogMode = (this.fogMode+1)%4;
-  this.applyFogMode();
-  fogBtn.setText(this.getFogModeName());
-});
-    this.ui.addComponent(fogBtn);
-    this.controller = CharacterController.create(drivers);
-    this.ui.addComponent(this.controller);
-    this.ui.addComponent(PlayUis.createPauseButton((evt) => {
+    this.gamePad = GamePad.create(drivers);
+    this.ui.addComponent(this.gamePad);
+    this.ui.addComponent(Button.create().addTrait(UiComponentTrait.HAMBURGER).setRegionFnc(UiRegionFncs.rightTop(30, 0, 30, 30)).addOnClickAction((evt) => {
   this.paused = true;
 }));
     this.ui.subscribe(drivers);
@@ -39564,100 +39243,8 @@ class WorldApp01 extends TyracornScreen {
     this.world.destroy(drivers);
   }
 
-  applyFogMode() {
-    if (this.fogMode==0) {
-      this.worldComponent.setFog(Fog.linear(WorldApp01.FOG_COLOR, 10, 110));
-    }
-    else if (this.fogMode==1) {
-      this.worldComponent.setFog(Fog.exponential(WorldApp01.FOG_COLOR, 5, 0.03));
-    }
-    else if (this.fogMode==2) {
-      this.worldComponent.setFog(Fog.exponentialSquared(WorldApp01.FOG_COLOR, 0, 0.02));
-    }
-    else {
-      this.worldComponent.setFog(null);
-    }
-  }
-
-  getFogModeName() {
-    if (this.fogMode==0) {
-      return "Fog: Linear";
-    }
-    else if (this.fogMode==1) {
-      return "Fog: Exponential";
-    }
-    else if (this.fogMode==2) {
-      return "Fog: Exp Squared";
-    }
-    else {
-      return "Fog: Off";
-    }
-  }
-
-  createStaticShape(id, modelId, shape, pos, rotY, size, materialId) {
-    let collider = ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(shape).setMaterialId(materialId);
-    if (shape.equals(ColliderShape.SPHERE)) {
-      collider.setRadius(size.x());
-    }
-    else {
-      collider.setSize(size);
-    }
-    return Actor.create(id).setName(id).addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(pos).rotate(rotY, Vec3.create(0, 1, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(modelId).setTransform(Mat44.scale(size.x(), size.y(), size.z()))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(collider);
-  }
-
-  createConvexShape(id, modelId, hull, pos, rotY, materialId) {
-    return Actor.create(id).setName(id).addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(pos).rotate(rotY, Vec3.create(0, 1, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(modelId)).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.CONVEX).setConvexHull(hull).setMaterialId(materialId));
-  }
-
-  isInsideHill(hills, x, z, padding) {
-    for (let hill of hills) {
-      let dx = x-hill.x();
-      let dz = z-hill.y();
-      let r = hill.z()+padding;
-      if (dx*dx+dz*dz<r*r) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  static hillHull(r, h, rings, segs) {
-    let points = new ArrayList();
-    points.add(Vec3.create(0, h, 0));
-    for (let i = 1; i<=rings; ++i) {
-      let k = i/rings;
-      let base = i==rings;
-      let rr = r*k;
-      let y = base?0:h*(1-k*k);
-      let offset = (i%2)*0.5;
-      for (let j = 0; j<segs; ++j) {
-        let a = 2*FMath.PI*(j+offset)/segs;
-        points.add(Vec3.create(rr*FMath.cos(a), y, rr*FMath.sin(a)));
-      }
-    }
-    return ConvexHull.create(points);
-  }
-
-  static createConvexMesh(hull) {
-    let vertices = new ArrayList();
-    let faces = new ArrayList();
-    for (let i = 0; i<hull.getFaces().size(); ++i) {
-      let face = hull.getFaces().get(i);
-      let n = hull.getFaceNormals().get(i);
-      let start = vertices.size();
-      for (let idx of face.getIndices()) {
-        let v = hull.getVertices().get(idx);
-        vertices.add(Vertex.floatValues(v.x(), v.y(), v.z(), n.x(), n.y(), n.z(), 0, 0));
-      }
-      for (let j = 1; j<face.getNumIndices()-1; ++j) {
-        faces.add(UnpackedMeshFace.triangle(start, start+j, start+j+1));
-      }
-    }
-    return UnpackedMesh.singleFrame(UnpackedMeshFrame.model(vertices), faces).toMesh();
-  }
-
 }
-classRegistry.WorldApp01 = WorldApp01;
+classRegistry.BasicApp18 = BasicApp18;
 
 
 // -------------------------------------
@@ -40042,7 +39629,7 @@ async function main() {
     drivers = new DriverProvider();
     resizeCanvas();
     drivers.getDriver("GraphicsDriver").init();
-    tyracornApp = TyracornScreenApp.create(BasicLoadingScreen.simpleTap("asset:packages/images.tap", "loading"), new WorldApp01());
+    tyracornApp = TyracornScreenApp.create(BasicLoadingScreen.simpleTap("asset:packages/images.tap", "loading"), new BasicApp18());
 
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('mousemove', handleMouseMove);
