@@ -39317,7 +39317,7 @@ class BasicDemo11 extends TyracornScreen {
     let dirLightColor = LightColor.create(Rgb.gray(0.5), Rgb.gray(0.5), Rgb.WHITE);
     let dirLightDir = Vec3.create(FMath.sin(this.time/5), -1, FMath.cos(this.time/5)).normalize();
     let dirLightPos = dirLightDir.scale(-5);
-    let dirLightShadowMap = ShadowMap.createDirCircle(this.shadow1, dirLightPos, dirLightDir, 13, 20);
+    let dirLightShadowMap = ShadowMap.createDirCircle(dirLightPos, dirLightDir, 13, 20, this.shadow1);
     let dirLight = Light.directional(dirLightColor, dirLightDir, dirLightShadowMap);
     let intent = MeshAnimationKey.of("idle");
     if (this.joystick.getDir().mag()>0) {
@@ -39329,7 +39329,7 @@ class BasicDemo11 extends TyracornScreen {
     }
     this.animationPlayer.play(intent, MeshAnimationPlayConfig.PLAY);
     let step = this.animationPlayer.move(dt);
-    let smapRndr = gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.create(dirLight));
+    let smapRndr = gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.fromLight(dirLight, 0));
     this.renderSceneShadow(smapRndr, this.pos, this.rot, step.getInterpolation());
     smapRndr.end();
     gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
@@ -39428,9 +39428,9 @@ class BasicDemo12 extends TyracornScreen {
       let dirLightColor = LightColor.create(Rgb.gray(0.5), Rgb.gray(0.5), Rgb.WHITE);
       let dirLightDir = Vec3.create(FMath.sin(0.85), -1, FMath.cos(0.32)).normalize();
       let dirLightPos = dirLightDir.scale(-5);
-      let dirLightShadowMap = ShadowMap.createDirCircle(this.shadow1, dirLightPos, dirLightDir, 13, 20).withPcfType(this.dirLightPcfType);
+      let dirLightShadowMap = ShadowMap.createDirCircle(dirLightPos, dirLightDir, 13, 20, this.shadow1).withPcfType(this.dirLightPcfType);
       let dirLight = Light.directional(dirLightColor, dirLightDir, dirLightShadowMap);
-      let smapRndr1 = gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.create(dirLight));
+      let smapRndr1 = gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.fromLight(dirLight, 0));
       this.renderSceneShadow(smapRndr1);
       smapRndr1.end();
       lights.add(dirLight);
@@ -39440,9 +39440,9 @@ class BasicDemo12 extends TyracornScreen {
       let spotLightDir = Vec3.create(1.5, -1, -0.6).normalize();
       let spotLightColor = LightColor.create(Rgb.BLACK, Rgb.WHITE, Rgb.WHITE);
       let spotLightCone = LightCone.create(FMath.PI/9, FMath.PI/6);
-      let spotLightShadowMap = ShadowMap.createSpot(this.shadow2, spotLightPos, spotLightDir, spotLightCone.getOutTheta(), 1, 16).withPcfType(this.spotLightPcfType);
+      let spotLightShadowMap = ShadowMap.createSpot(spotLightPos, spotLightDir, spotLightCone.getOutTheta(), 1, 16, this.shadow2).withPcfType(this.spotLightPcfType);
       let spotLight = Light.spotQuadratic(spotLightColor, spotLightPos, spotLightDir, 16, spotLightCone, spotLightShadowMap);
-      let smapRndr2 = gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.create(spotLight));
+      let smapRndr2 = gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.fromLight(spotLight, 0));
       this.renderSceneShadow(smapRndr2);
       smapRndr2.end();
       lights.add(spotLight);
@@ -44944,7 +44944,7 @@ class Combat2World01 extends TyracornScreen {
     let player = this.spawnPlayer(assets);
     let enemy = this.spawnEnemy(assets);
     this.world.actors().get(WorldActors.CAMERA).addComponent(CameraShiftBehavior.create(ComponentKey.random()));
-    this.world.actors().get(ActorId.of("sun")).getComponent("LightComponent").setDirShadowMapStrategy(DirShadowMapStrategy.createManual(130, 130, 0, 70));
+    this.world.actors().get(ActorId.of("sun")).getComponent("LightComponent").setShadowMapStrategy(ShadowMapStrategy.createCascade());
     this.ui = StretchUi.create(PlayUis.createUiSizeFnc()).setStyler(PlayUis.createDefaultStyler());
     this.ui.addComponent(PlayUis.createPauseButton((evt) => {
   this.paused = true;
