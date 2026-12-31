@@ -38392,7 +38392,7 @@ class RigidBodyWorld extends World {
     }
     else if (perfTier.equals(PerformanceTier.LOW)) {
       res.numShadowCascades = 2;
-      res.shadowMapSize = IMath.min(1024, FMath.trunc(res.shadowMapSize/2));
+      res.shadowMapSize = IMath.min(2048, FMath.trunc(res.shadowMapSize/2));
     }
     else {
       throw new Error("unsupported performance tier: "+perfTier.toString());

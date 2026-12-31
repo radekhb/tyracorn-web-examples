@@ -7,8 +7,8 @@ let tyracornApp;
 let drivers;
 let appLoadingFutures;  // List<Future<?>>
 let time = 0.0;
-const basePath = "/tyracorn-web-examples/audio-app-01";
-const assetsDirName = "/assets-1af9d1";
+const basePath = "/tyracorn-web-examples/ui-test-app";
+const assetsDirName = "/assets-aa0f48";
 const localStoragePrefix = "app.";
 let mouseDown = false;
 let mouseLastDragX = 0;
@@ -38392,7 +38392,7 @@ class RigidBodyWorld extends World {
     }
     else if (perfTier.equals(PerformanceTier.LOW)) {
       res.numShadowCascades = 2;
-      res.shadowMapSize = IMath.min(1024, FMath.trunc(res.shadowMapSize/2));
+      res.shadowMapSize = IMath.min(2048, FMath.trunc(res.shadowMapSize/2));
     }
     else {
       throw new Error("unsupported performance tier: "+perfTier.toString());
@@ -38929,347 +38929,50 @@ classRegistry.Scene = Scene;
 // Transslates app specific code
 // -------------------------------------
 
-class SlotUis {
-  static SLOT_HEIGHT = 120;
-  static BUTTON_HEIGHT = 100;
-  static PADDING_LEFT_RIGHT = 50;
+class ObjectWrapper {
+  object;
   constructor() {
   }
 
   getClass() {
-    return "SlotUis";
+    return "ObjectWrapper";
   }
 
-  static prepareScaledFonts(drivers) {
-    let assets = drivers.getDriver("AssetManager");
-    Fonts.prepareScaledFonts(assets, Dut.set(50, 75, 100));
+  getObject() {
+    return this.object;
   }
 
-  static createUiSizeFnc() {
-    return UiSizeFncs.identity();
-  }
-
-  static createDefaultStyler() {
-    return DefaultUiStyler.create().setH1Font(FontId.of("kenny-mini-100")).setLargeTextFont(FontId.of("kenny-mini-75")).setMediumTextFont(FontId.of("kenny-mini-50")).setSmallTextFont(FontId.of("kenny-mini-40")).setButtonLabelFont(FontId.of("kenny-mini-50")).setPanelBackgroundColor(Rgba.create(0, 0, 0, 0.3)).setPanelBorderColor(Rgba.create(0, 0, 0, 0.7)).setSliderUnitSize(40);
-  }
-
-  static createTitleLabel(text) {
-    return Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.centerTop(SlotUis.SLOT_HEIGHT/2)).setText(text).setAlignment(TextAlignment.CENTER);
-  }
-
-  static createPanel916() {
-    return Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setClipRegion(false).setInnerSizeFnc((size) => {
-  return Size2.create(900, 1600);
-}).setRegionFnc((t) => {
-  let n16 = 9/16;
-  if (t.aspect()>n16) {
-    return Rect2.create(t.width()/2-(t.height()*n16)/2, 0, t.height()*n16, t.height());
-  }
-  else {
-    return Rect2.create(0, 0, t.width(), t.height());
-  }
-});
-  }
-
-  static createFormLabel(text) {
-    return Label.create().addTrait(UiComponentTrait.M).setText(text).setAlignment(TextAlignment.RIGHT_CENTER);
-  }
-
-  static createTitleScreenBg() {
-    return ImageView.create().setTexture("title-screen").setRegionFnc(UiRegionFncs.full());
-  }
-
-  static createOverlayPanel(startSlot, numSlots, padding) {
-    let pd = padding?0.5:0;
-    return Panel.create().setRegionFnc(UiRegionFncs.centerTop((startSlot-pd)*SlotUis.SLOT_HEIGHT, 850, (numSlots+2*pd)*SlotUis.SLOT_HEIGHT));
-  }
-
-  static createPreviousTabBtnRegionFnc(slot) {
-    return (size) => {
-      return Rect2.create(SlotUis.PADDING_LEFT_RIGHT, slot*SlotUis.SLOT_HEIGHT, SlotUis.BUTTON_HEIGHT, SlotUis.BUTTON_HEIGHT);
-    };
-  }
-
-  static createNextTabBtnRegionFnc(slot) {
-    return (size) => {
-      return Rect2.create(size.width()-SlotUis.BUTTON_HEIGHT-SlotUis.PADDING_LEFT_RIGHT, slot*SlotUis.SLOT_HEIGHT, SlotUis.BUTTON_HEIGHT, SlotUis.BUTTON_HEIGHT);
-    };
-  }
-
-  static createMediumBtn(label, slot, disabled, action) {
-    return Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.centerTop(slot*SlotUis.SLOT_HEIGHT, 600, 100)).setText(label).setDisabled(disabled).addOnClickAction(action);
-  }
-
-  static createLeftMediumBtn(label, slot, disabled, action) {
-    return Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.leftTop(SlotUis.PADDING_LEFT_RIGHT, slot*SlotUis.SLOT_HEIGHT, 450-SlotUis.PADDING_LEFT_RIGHT*1.5, SlotUis.BUTTON_HEIGHT)).setText(label).setDisabled(disabled).addOnClickAction(action);
-  }
-
-  static createRightMediumBtn(label, slot, disabled, action) {
-    return Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.leftTop(450+SlotUis.PADDING_LEFT_RIGHT*0.5, slot*SlotUis.SLOT_HEIGHT, 450-SlotUis.PADDING_LEFT_RIGHT*1.5, SlotUis.BUTTON_HEIGHT)).setText(label).setDisabled(disabled).addOnClickAction(action);
-  }
-
-  slotRegionFnc(slot) {
-    return (size) => {
-      return Rect2.create(0, slot*SlotUis.SLOT_HEIGHT, size.width(), SlotUis.SLOT_HEIGHT);
-    };
-  }
-
-  squareImage(texture, startSlot, numSlots) {
-    let size = SlotUis.SLOT_HEIGHT*numSlots-20;
-    return ImageView.create().setTexture(texture).setRegionFnc(UiRegionFncs.centerTop(startSlot*SlotUis.SLOT_HEIGHT, size, size));
-  }
-
-  pauseBtn(action) {
-    return Button.create().addTrait(UiComponentTrait.HAMBURGER).setRegionFnc(UiRegionFncs.rightTop(75, 0, 75, 75)).addOnClickAction(action);
-  }
-
-  exitBtn(action) {
-    return Button.create().addTrait(UiComponentTrait.CROSS).setRegionFnc(UiRegionFncs.rightTop(75, 0, 75, 75)).addOnClickAction(action);
-  }
-
-}
-classRegistry.SlotUis = SlotUis;
-class EarPosControl extends UiComponent {
-  static EAR_TEXTURE_ID = TextureId.of("joystick-square-ear-top");
-  container;
-  styleKey;
-  regionFnc;
-  circle = true;
-  containerSize;
-  region;
-  radius;
-  trackedTouch = null;
-  dirTouch = Vec2.ZERO;
-  upKeyCodeMatcher = null;
-  downKeyCodeMatcher = null;
-  leftKeyCodeMatcher = null;
-  rightKeyCodeMatcher = null;
-  dirKey = Vec2.ZERO;
-  pressedKeys = new HashSet();
-  onDirChangeActions = new HashSet();
-  constructor() {
-    super();
-  }
-
-  getClass() {
-    return "EarPosControl";
-  }
-
-  guardInvariants() {
-  }
-
-  init(container) {
-    this.container = container;
-  }
-
-  move(dt) {
-  }
-
-  draw(painter) {
-    let style = this.container.getComponentStyle(this.styleKey);
-    let dir = this.getDir();
-    painter.drawImage(style.getTextureId(UiComponentStylePropertyKey.BASE_TEXTURE), this.region, SpriteStyle.PIXEL_EDGE);
-    let inreg = Rect2.create(this.region.x()+this.region.width()*0.35+dir.x()*this.radius.x(), this.region.y()+this.region.height()*0.35-dir.y()*this.radius.y(), this.region.width()*0.3, this.region.height()*0.3);
-    painter.drawImage(EarPosControl.EAR_TEXTURE_ID, inreg, SpriteStyle.PIXEL_EDGE);
-  }
-
-  onTouchStart(id, pos, size) {
-    if (this.trackedTouch!=null) {
-      return false;
-    }
-    if (!this.region.isInside(pos)) {
-      return false;
-    }
-    this.trackedTouch = id;
-    this.dirTouch = this.calculateDirectionTouch(pos);
-    for (let act of this.onDirChangeActions) {
-      Functions.runUiEventAction(act, this);
-    }
-    return true;
-  }
-
-  onTouchMove(id, pos, size) {
-    if (this.trackedTouch==null||!id.equals(this.trackedTouch)) {
-      return false;
-    }
-    this.dirTouch = this.calculateDirectionTouch(pos);
-    for (let act of this.onDirChangeActions) {
-      Functions.runUiEventAction(act, this);
-    }
-    return true;
-  }
-
-  onTouchEnd(id, pos, size, cancel) {
-    if (this.trackedTouch==null||!id.equals(this.trackedTouch)) {
-      return false;
-    }
-    this.trackedTouch = null;
-    return true;
-  }
-
-  onKeyPressed(key) {
-    key = key.withUpperCharacter();
-    if (this.pressedKeys.contains(key)) {
-      return false;
-    }
-    this.pressedKeys.add(key);
-    this.dirKey = this.calculateDirectionKeys(this.pressedKeys);
-    for (let act of this.onDirChangeActions) {
-      Functions.runUiEventAction(act, this);
-    }
-    return false;
-  }
-
-  onKeyReleased(key) {
-    key = key.withUpperCharacter();
-    this.pressedKeys.remove(key);
-    this.dirKey = this.calculateDirectionKeys(this.pressedKeys);
-    for (let act of this.onDirChangeActions) {
-      Functions.runUiEventAction(act, this);
-    }
-    return false;
-  }
-
-  getDir() {
-    return this.dirKey.equals(Vec2.ZERO)?this.dirTouch:this.dirKey;
-  }
-
-  onContainerResize(size) {
-    this.containerSize = size;
-    this.region = Functions.apply(this.regionFnc, size);
-    this.radius = Vec2.create(this.region.width()*0.45, this.region.height()*0.45);
-  }
-
-  addTrait(trait) {
-    Guard.notNull(trait, "trait cannot be null");
-    this.styleKey = this.styleKey.plusTrait(trait);
-    return this;
-  }
-
-  setRegionFnc(regionFnc) {
-    Guard.notNull(regionFnc, "regionFnc cannot be null");
-    this.regionFnc = regionFnc;
-    this.onContainerResize(this.containerSize);
-    return this;
-  }
-
-  setCircle(circle) {
-    this.circle = circle;
-    return this;
-  }
-
-  setKeyCodeMatchers(upKeyCodeMatcher, downKeyCodeMatcher, leftKeyCodeMatcher, rightKeyCodeMatcher) {
-    if (upKeyCodeMatcher==null) {
-      Guard.beNull(upKeyCodeMatcher, "all or no matchers have to be null");
-      Guard.beNull(downKeyCodeMatcher, "all or no matchers have to be null");
-      Guard.beNull(leftKeyCodeMatcher, "all or no matchers have to be null");
-      Guard.beNull(rightKeyCodeMatcher, "all or no matchers have to be null");
-    }
-    else {
-      Guard.notNull(upKeyCodeMatcher, "all or no matchers have to be null");
-      Guard.notNull(downKeyCodeMatcher, "all or no matchers have to be null");
-      Guard.notNull(leftKeyCodeMatcher, "all or no matchers have to be null");
-      Guard.notNull(rightKeyCodeMatcher, "all or no matchers have to be null");
-    }
-    this.upKeyCodeMatcher = upKeyCodeMatcher;
-    this.downKeyCodeMatcher = downKeyCodeMatcher;
-    this.leftKeyCodeMatcher = leftKeyCodeMatcher;
-    this.rightKeyCodeMatcher = rightKeyCodeMatcher;
-    return this;
-  }
-
-  addOnDirChangeAction(action) {
-    Guard.notNull(action, "action cannot be null");
-    this.onDirChangeActions.add(action);
-    return this;
-  }
-
-  calculateDirectionTouch(pos) {
-    let cx = this.region.centerX();
-    let cy = this.region.centerY();
-    if (this.circle) {
-      let res = Vec2.create((pos.x()-cx)/this.radius.x(), (cy-pos.y())/this.radius.y());
-      if (res.mag()>1) {
-        res = res.normalize();
-      }
-      return res;
-    }
-    else {
-      let res = Vec2.create(FMath.clamp((pos.x()-cx)/this.radius.x(), -1, 1), FMath.clamp((cy-pos.y())/this.radius.y(), -1, 1));
-      return res;
-    }
-  }
-
-  calculateDirectionKeys(keys) {
-    if (keys.isEmpty()||this.upKeyCodeMatcher==null) {
-      return Vec2.ZERO;
-    }
-    let res = Vec2.ZERO;
-    for (let key of keys) {
-      if (Functions.keyCodeMatches(this.upKeyCodeMatcher, key)) {
-        res = res.add(Vec2.create(0, 1));
-        break;
-      }
-    }
-    for (let key of keys) {
-      if (Functions.keyCodeMatches(this.downKeyCodeMatcher, key)) {
-        res = res.add(Vec2.create(0, -1));
-        break;
-      }
-    }
-    for (let key of keys) {
-      if (Functions.keyCodeMatches(this.leftKeyCodeMatcher, key)) {
-        res = res.add(Vec2.create(-1, 0));
-        break;
-      }
-    }
-    for (let key of keys) {
-      if (Functions.keyCodeMatches(this.rightKeyCodeMatcher, key)) {
-        res = res.add(Vec2.create(1, 0));
-        break;
-      }
-    }
-    if (this.circle&&res.mag()>1) {
-      res = res.normalize();
-    }
-    return res;
+  setObject(object) {
+    this.object = object;
   }
 
   toString() {
   }
 
-  static create() {
-    let res = new EarPosControl();
-    res.styleKey = UiComponentStyleKey.plain(UiComponentType.JOYSTICK);
-    res.regionFnc = UiRegionFncs.center(100, 25);
-    res.circle = true;
-    res.containerSize = Size2.create(1, 1);
-    res.region = Functions.apply(res.regionFnc, res.containerSize);
-    res.radius = Vec2.create(res.region.width()*0.25, res.region.height()*0.25);
-    res.guardInvariants();
+  static create(object) {
+    let res = new ObjectWrapper();
+    res.object = object;
     return res;
   }
 
 }
-classRegistry.EarPosControl = EarPosControl;
-class AudioApp01 extends TyracornScreen {
-  static MUSIC_1_PLAYBACK_ID = AudioPlaybackId.of("music-1");
-  static MUSIC_2_PLAYBACK_ID = AudioPlaybackId.of("music-2");
+classRegistry.ObjectWrapper = ObjectWrapper;
+class UiTestApp extends TyracornScreen {
   ui;
   constructor() {
     super();
   }
 
   getClass() {
-    return "AudioApp01";
+    return "UiTestApp";
   }
 
   move(drivers, screenManager, dt) {
     let gDriver = drivers.getDriver("GraphicsDriver");
     gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    this.ui.move(dt);
     gDriver.clearBuffers(BufferId.DEPTH);
     let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
-    this.ui.move(dt);
     uiRenderer.render(this.ui);
     uiRenderer.end();
   }
@@ -39278,117 +38981,166 @@ class AudioApp01 extends TyracornScreen {
     let res = new ArrayList();
     let assets = drivers.getDriver("AssetManager");
     res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
-    res.add(assets.resolveAsync(Path.of("asset:packages/sounds.tap")));
-    res.add(assets.resolveAsync(Path.of("asset:packages/music.tap")));
     return res;
   }
 
   init(drivers, screenManager, properties) {
+    let platform = drivers.getPlatform();
     let assets = drivers.getDriver("AssetManager");
-    SlotUis.prepareScaledFonts(drivers);
-    let audio = drivers.getDriver("AudioDriver");
-    let mixer = audio.getMixer().setPosScale(5);
-    this.ui = StretchUi.create(UiSizeFncs.landscapePortrait(UiSizeFncs.constantHeight(500), UiSizeFncs.constantWidth(420)));
-    this.ui = StretchUi.create(SlotUis.createUiSizeFnc()).setStyler(SlotUis.createDefaultStyler());
-    let panel916 = SlotUis.createPanel916();
-    this.ui.addComponent(panel916);
-    panel916.addComponent(SlotUis.createTitleLabel("Audio"));
-    panel916.addComponent(SlotUis.createFormLabel("Music Volume").setPosFnc(UiPosFncs.leftTop(350, 250)));
-    panel916.addComponent(Slider.create().setRegionFnc(UiRegionFncs.leftTop(400, 210, 450, 80)).setMin(0).setMax(1).setStep(0.01).setValue(1).addOnChangeAction((cmp) => {
-  let slider = cmp;
-  mixer.setBusGain(AudioBusId.MUSIC, slider.getValue());
+    Fonts.prepareScaledFonts(assets, Dut.set(10, 12, 14, 16, 18, 20, 22, 24, 26, 28));
+    this.ui = StretchUi.create(UiSizeFncs.scale(0.7));
+    let tabs = TabContainer.create().setRegionFnc(UiRegionFncs.fullFromTop(50));
+    this.ui.addComponent(tabs);
+    let navbar = TabNavbar.create().setTabContainer(tabs).setRegionFnc(UiRegionFncs.fullTop(50)).addTextTabLink("Labels").addTextTabLink("Buttons").addTextTabLink("Selects").addTextTabLink("Inputs").addTextTabLink("Randoms");
+    this.ui.addComponent(navbar);
+    let labelsTab = Tab.create();
+    tabs.addTab(labelsTab);
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(10, 10)).setText("Example of H1 text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.H2).setPosFnc(UiPosFncs.leftTop(10, 50)).setText("Example of H2 text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.H3).setPosFnc(UiPosFncs.leftTop(10, 90)).setText("Example of H3 text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.XL).setPosFnc(UiPosFncs.leftTop(10, 130)).setText("Example of extra-large regular text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.L).setPosFnc(UiPosFncs.leftTop(10, 160)).setText("Example of large regular text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(10, 190)).setText("Example of regular text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.S).setPosFnc(UiPosFncs.leftTop(10, 220)).setText("Example of small regular text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.XS).setPosFnc(UiPosFncs.leftTop(10, 250)).setText("Example of extra-small regular text").setAlignment(TextAlignment.LEFT_TOP));
+    let butonsTab = Tab.create();
+    tabs.addTab(butonsTab);
+    butonsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(10, 10)).setText("Regular buttons").setAlignment(TextAlignment.LEFT_TOP));
+    butonsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(10, 40)).setText("Press by Q, H, G or Ctrl + E").setAlignment(TextAlignment.LEFT_TOP));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 70, 20, 20)).addTrait(UiComponentTrait.XS).setText("XS").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Q")).addOnClickAction((evt) => {
+  platform.logInfo("XS button - click");
 }));
-    panel916.addComponent(SlotUis.createFormLabel("Sound Volume").setPosFnc(UiPosFncs.leftTop(350, 350)));
-    panel916.addComponent(Slider.create().setRegionFnc(UiRegionFncs.leftTop(400, 310, 450, 80)).setMin(0).setMax(1).setStep(0.01).setValue(1).addOnChangeAction((cmp) => {
-  let slider = cmp;
-  mixer.setBusGain(AudioBusId.SFX, slider.getValue());
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(40, 70, 20, 20)).addTrait(UiComponentTrait.HAMBURGER).setText("").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("H")).addOnClickAction((evt) => {
+  platform.logInfo("Hamburger button - click");
 }));
-    panel916.addComponent(EarPosControl.create().setCircle(false).addTrait(UiComponentTrait.SQUARE).setRegionFnc(UiRegionFncs.leftTop(350, 450, 200, 200)).addOnDirChangeAction((cmp) => {
-  let posCmp = cmp;
-  let p = posCmp.getDir();
-  mixer.setListenerTransform(Vec3.create(p.x(), 0, -p.y()), Vec3.BACKWARD, Vec3.UP);
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(70, 70, 20, 20)).addTrait(UiComponentTrait.CROSS).setText("").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("G")).addOnClickAction((evt) => {
+  platform.logInfo("Cross button - click");
 }));
-    let musis1VolSlider = Slider.create().setRegionFnc(UiRegionFncs.leftTop(400, 760, 450, 80)).setMin(0).setMax(1).setStep(0.01).setValue(1).addOnChangeAction((cmp) => {
-  let playback = mixer.getPlaybackNonStrict(AudioApp01.MUSIC_1_PLAYBACK_ID);
-  if (playback!=null) {
-    let slider = cmp;
-    playback.setGain(slider.getValue());
-  }
-});
-    panel916.addComponent(musis1VolSlider);
-    let music1Btn = ToggleButton.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.leftTop(50, 760, 300, 80)).setText("Music 1");
-    music1Btn.addOnToggleAction(this.getToggleMusic1Action(mixer, music1Btn, musis1VolSlider));
-    panel916.addComponent(music1Btn);
-    let musis2VolSlider = Slider.create().setRegionFnc(UiRegionFncs.leftTop(400, 860, 450, 80)).setMin(0).setMax(1).setStep(0.01).setValue(1).addOnChangeAction((cmp) => {
-  let playback = mixer.getPlaybackNonStrict(AudioApp01.MUSIC_2_PLAYBACK_ID);
-  if (playback!=null) {
-    let slider = cmp;
-    playback.setGain(slider.getValue());
-  }
-});
-    panel916.addComponent(musis2VolSlider);
-    let music2Btn = ToggleButton.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.leftTop(50, 860, 300, 80)).setText("Music 2");
-    music2Btn.addOnToggleAction(this.getToggleMusic2Action(mixer, music2Btn, musis2VolSlider));
-    panel916.addComponent(music2Btn);
-    let sound1VolSlider = Slider.create().setRegionFnc(UiRegionFncs.leftTop(400, 1010, 450, 80)).setMin(0).setMax(1).setStep(0.01).setValue(1);
-    panel916.addComponent(sound1VolSlider);
-    panel916.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.leftTop(50, 1010, 300, 80)).setText("Spell").addOnClickAction(this.getPlaySoundAction(mixer, AudioTrackId.of("spell1"), sound1VolSlider)));
-    let sound2VolSlider = Slider.create().setRegionFnc(UiRegionFncs.leftTop(400, 1110, 450, 80)).setMin(0).setMax(1).setStep(0.01).setValue(1);
-    panel916.addComponent(sound2VolSlider);
-    panel916.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.leftTop(50, 1110, 300, 80)).setText("Magic").addOnClickAction(this.getPlaySoundAction(mixer, AudioTrackId.of("magic1"), sound2VolSlider)));
-    let sound3VolSlider = Slider.create().setRegionFnc(UiRegionFncs.leftTop(400, 1210, 450, 80)).setMin(0).setMax(1).setStep(0.01).setValue(1);
-    panel916.addComponent(sound3VolSlider);
-    panel916.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.leftTop(50, 1210, 300, 80)).setText("Swing").addOnClickAction(this.getPlaySoundAction(mixer, AudioTrackId.of("swing1"), sound3VolSlider)));
-    if (drivers.getPlatform().isExitable()) {
-      panel916.addComponent(Button.create().addTrait(UiComponentTrait.XL).setRegionFnc(UiRegionFncs.leftTop(200, 1360, 500, 80)).setText("Exit").addOnClickAction(UiEventActions.exitApp(screenManager)));
-    }
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 100, 50, 20)).addTrait(UiComponentTrait.S).setText("Small").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Q")).addOnClickAction((evt) => {
+  platform.logInfo("S button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 130, 100, 20)).setText("Medium").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Q")).addOnClickAction((evt) => {
+  platform.logInfo("M button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 160, 150, 20)).addTrait(UiComponentTrait.L).setText("Large").setKeyCodeMatchers(Dut.list(KeyCodeMatchers.control(), KeyCodeMatchers.upperCharacter("E"))).addOnClickAction((evt) => {
+  platform.logInfo("L button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 190, 200, 20)).addTrait(UiComponentTrait.XL).setText("Extra Large").setKeyCodeMatchers(Dut.list(KeyCodeMatchers.control(), KeyCodeMatchers.upperCharacter("E"))).addOnClickAction((evt) => {
+  platform.logInfo("XL button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 220, 100, 20)).setText("Disabled").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Q")).setDisabled(true).addOnClickAction((evt) => {
+  platform.logInfo("Disabled button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(120, 220, 20, 20)).addTrait(UiComponentTrait.HAMBURGER).setText("").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("H")).setDisabled(true).addOnClickAction((evt) => {
+  platform.logInfo("Disabled hamburger button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(150, 220, 20, 20)).addTrait(UiComponentTrait.CROSS).setText("").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("G")).setDisabled(true).addOnClickAction((evt) => {
+  platform.logInfo("Disabled cross button - click");
+}));
+    butonsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(230, 10)).setText("Toggle buttons").setAlignment(TextAlignment.LEFT_TOP));
+    butonsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(230, 40)).setText("Toggle by Z or Shift + X").setAlignment(TextAlignment.LEFT_TOP));
+    butonsTab.addComponent(ToggleButton.create().setRegionFnc(UiRegionFncs.leftTop(230, 70, 20, 20)).addTrait(UiComponentTrait.XS).setText("XS").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Z")).addOnToggleAction((evt) => {
+  platform.logInfo("XS toggle button - toggled");
+}));
+    butonsTab.addComponent(ToggleButton.create().setRegionFnc(UiRegionFncs.leftTop(230, 100, 50, 20)).addTrait(UiComponentTrait.S).setText("Small").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Z")).addOnToggleAction((evt) => {
+  platform.logInfo("S toggle button - toggled");
+}));
+    butonsTab.addComponent(ToggleButton.create().setRegionFnc(UiRegionFncs.leftTop(230, 130, 100, 20)).setText("Medium").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Z")).addOnToggleAction((evt) => {
+  platform.logInfo("M toggle button - toggled");
+}));
+    butonsTab.addComponent(ToggleButton.create().setRegionFnc(UiRegionFncs.leftTop(230, 160, 150, 20)).addTrait(UiComponentTrait.L).setText("Large").setKeyCodeMatchers(Dut.list(KeyCodeMatchers.shift(), KeyCodeMatchers.upperCharacter("X"))).addOnToggleAction((evt) => {
+  platform.logInfo("L toggle button - toggled");
+}));
+    butonsTab.addComponent(ToggleButton.create().setRegionFnc(UiRegionFncs.leftTop(230, 190, 200, 20)).addTrait(UiComponentTrait.XL).setText("Extra Large").setKeyCodeMatchers(Dut.list(KeyCodeMatchers.shift(), KeyCodeMatchers.upperCharacter("X"))).addOnToggleAction((evt) => {
+  platform.logInfo("XL toggle button - toggled");
+}));
+    butonsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(450, 10)).setText("Joystick").setAlignment(TextAlignment.LEFT_TOP));
+    butonsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(450, 40)).setText("Control by arrows or WSAD").setAlignment(TextAlignment.LEFT_TOP));
+    butonsTab.addComponent(Joystick.create().setRegionFnc(UiRegionFncs.leftTop(450, 70, 80, 80)).setKeyCodeMatchers(KeyCodeMatchers.arrowUpOrW(), KeyCodeMatchers.arrowDownOrS(), KeyCodeMatchers.arrowLeftOrA(), KeyCodeMatchers.arrowRightOrD()));
+    butonsTab.addComponent(Joystick.create().addTrait(UiComponentTrait.SQUARE).setRegionFnc(UiRegionFncs.leftTop(450, 160, 80, 80)).setCircle(false).setKeyCodeMatchers(KeyCodeMatchers.arrowUpOrW(), KeyCodeMatchers.arrowDownOrS(), KeyCodeMatchers.arrowLeftOrA(), KeyCodeMatchers.arrowRightOrD()));
+    let selectsTab = Tab.create();
+    tabs.addTab(selectsTab);
+    selectsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(10, 10)).setText("Few items").setAlignment(TextAlignment.LEFT_TOP));
+    selectsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(10, 40)).setText("No srolling").setAlignment(TextAlignment.LEFT_TOP));
+    selectsTab.addComponent(ListSelect.create().setRegionFnc(UiRegionFncs.leftTop(10, 70, 200, 100)).addOnSelectAction((src) => {
+  platform.logInfo("Small list: "+(src).getSelectedIndexes().toString());
+}).addItem(ListSelectItem.create("item1", "Item 1")).addItem(ListSelectItem.create("item2", "Item 2")).addItem(ListSelectItem.create("item3", "Item 3 - string that is long enough to be clipped")));
+    selectsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(230, 10)).setText("Scrolling").setAlignment(TextAlignment.LEFT_TOP));
+    selectsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(230, 40)).setText("Necessary to scroll").setAlignment(TextAlignment.LEFT_TOP));
+    selectsTab.addComponent(ListSelect.create().setRegionFnc(UiRegionFncs.leftTop(230, 70, 200, 100)).addOnSelectAction((src) => {
+  platform.logInfo("Big list: "+(src).getSelectedIndexes().toString());
+}).addItem(ListSelectItem.create("item1", "Item 1")).addItem(ListSelectItem.create("item2", "Item 2")).addItem(ListSelectItem.create("item3", "Item 3")).addItem(ListSelectItem.create("item4", "Item 4")).addItem(ListSelectItem.create("item5", "Item 5")).addItem(ListSelectItem.create("item6", "Item 6")).addItem(ListSelectItem.create("item7", "Item 7")).addItem(ListSelectItem.create("item8", "Item 8")).addItem(ListSelectItem.create("item9", "Item 9")).addItem(ListSelectItem.create("item10", "Item 10")).addItem(ListSelectItem.create("item11", "Item 11")).addItem(ListSelectItem.create("item12", "Item 12")).addItem(ListSelectItem.create("item13", "Item 13")).addItem(ListSelectItem.create("item14", "Item 14")).addItem(ListSelectItem.create("item15", "Item 15")).addItem(ListSelectItem.create("item16", "Item 16")).addItem(ListSelectItem.create("item17", "Item 17")).addItem(ListSelectItem.create("item18", "Item 18")).addItem(ListSelectItem.create("item19", "Item 19")).addItem(ListSelectItem.create("item20", "Item 20")).addItem(ListSelectItem.create("item21", "Item 21")).addItem(ListSelectItem.create("item22", "Item 22")).addItem(ListSelectItem.create("item23", "Item 23")).addItem(ListSelectItem.create("item24", "Item 24")).addItem(ListSelectItem.create("item25", "Item 25")).addItem(ListSelectItem.create("item26", "Item 26")).addItem(ListSelectItem.create("item27", "Item 27")).addItem(ListSelectItem.create("item28", "Item 28")).addItem(ListSelectItem.create("item29", "Item 29")).addItem(ListSelectItem.create("item30", "Item 30")));
+    selectsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(450, 10)).setText("Dropdown").setAlignment(TextAlignment.LEFT_TOP));
+    selectsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(450, 40)).setText("Select item from dropdown").setAlignment(TextAlignment.LEFT_TOP));
+    selectsTab.addComponent(Dropdown.create().setRegionFnc(UiRegionFncs.leftTop(450, 70, 100, 30)).setLabelText("Small tiems").setSelected(DropdownItem.create("", "")).addItem(DropdownItem.create("item1", "Item 1")).addItem(DropdownItem.create("item2", "Item 2")).addItem(DropdownItem.create("item3", "Item 3 - string that is long enough to be clipped")).addOnChangeAction((src) => {
+  platform.logInfo("Dropdown changed: "+(src).getSelected().getText());
+}));
+    selectsTab.addComponent(Dropdown.create().setRegionFnc(UiRegionFncs.leftTop(450, 110, 100, 30)).setLabelText("Many tiems").setSelected(DropdownItem.create("", "")).addItem(DropdownItem.create("item1", "Item 1")).addItem(DropdownItem.create("item2", "Item 2")).addItem(DropdownItem.create("item3", "Item 3")).addItem(DropdownItem.create("item4", "Item 4")).addItem(DropdownItem.create("item5", "Item 5")).addItem(DropdownItem.create("item6", "Item 6")).addItem(DropdownItem.create("item7", "Item 7")).addItem(DropdownItem.create("item8", "Item 8")).addItem(DropdownItem.create("item9", "Item 9")).addItem(DropdownItem.create("item10", "Item 10")).addItem(DropdownItem.create("item11", "Item 11")).addItem(DropdownItem.create("item12", "Item 12")).addItem(DropdownItem.create("item13", "Item 13")).addItem(DropdownItem.create("item14", "Item 14")).addItem(DropdownItem.create("item15", "Item 15")).addItem(DropdownItem.create("item16", "Item 16")).addItem(DropdownItem.create("item17", "Item 17")).addItem(DropdownItem.create("item18", "Item 18")).addItem(DropdownItem.create("item19", "Item 19")).addItem(DropdownItem.create("item20", "Item 20")).addOnChangeAction((src) => {
+  platform.logInfo("Dropdown changed: "+(src).getSelected().getText());
+}));
+    selectsTab.addComponent(Panel.create().setRegionFnc(UiRegionFncs.leftTop(450, 150, 120, 50)).addComponent(Dropdown.create().setRegionFnc(UiRegionFncs.leftTop(10, 10, 100, 30)).setLabelText("Dropdown in panel").setSelected(DropdownItem.create("", "")).addItem(DropdownItem.create("item1", "Item 1")).addItem(DropdownItem.create("item2", "Item 2")).addItem(DropdownItem.create("item3", "Item 3")).addItem(DropdownItem.create("item4", "Item 4")).addItem(DropdownItem.create("item5", "Item 5")).addItem(DropdownItem.create("item6", "Item 6")).addItem(DropdownItem.create("item7", "Item 7")).addItem(DropdownItem.create("item8", "Item 8")).addItem(DropdownItem.create("item9", "Item 9")).addItem(DropdownItem.create("item10", "Item 10")).addItem(DropdownItem.create("item11", "Item 11")).addItem(DropdownItem.create("item12", "Item 12")).addItem(DropdownItem.create("item13", "Item 13")).addItem(DropdownItem.create("item14", "Item 14")).addItem(DropdownItem.create("item15", "Item 15")).addItem(DropdownItem.create("item16", "Item 16")).addItem(DropdownItem.create("item17", "Item 17")).addItem(DropdownItem.create("item18", "Item 18")).addItem(DropdownItem.create("item19", "Item 19")).addItem(DropdownItem.create("item20", "Item 20")).addOnChangeAction((src) => {
+  platform.logInfo("Penel dropdown changed: "+(src).getSelected().getText());
+})));
+    selectsTab.addComponent(Dropdown.create().setRegionFnc(UiRegionFncs.leftTop(450, 210, 100, 30)).setLabelText("Disabled").setDisabled(true).setSelected(DropdownItem.create("item1", "item1")).addItem(DropdownItem.create("item1", "Item 1")).addItem(DropdownItem.create("item2", "Item 2")).addItem(DropdownItem.create("item3", "Item 3 - string that is long enough to be clipped")));
+    let inputsTab = Tab.create();
+    tabs.addTab(inputsTab);
+    inputsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(10, 10)).setText("Text fields").setAlignment(TextAlignment.LEFT_TOP));
+    inputsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(10, 40)).setText("Input text, integers, and floats").setAlignment(TextAlignment.LEFT_TOP));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(10, 70, 100, 30)).setLabelText("Text").setValue("Hello").setConstraint(TextFieldFreeConstraint.create(10)).addOnChangeAction((src) => {
+  platform.logInfo("Text field changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(10, 110, 100, 30)).setLabelText("Integer").setValue("0").setConstraint(TextFieldIntegerConstraint.create(true, 8)).addOnChangeAction((src) => {
+  platform.logInfo("Integer field changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(10, 150, 100, 30)).setLabelText("Not negative Integer").setValue("0").setConstraint(TextFieldIntegerConstraint.create(false, 8)).addOnChangeAction((src) => {
+  platform.logInfo("Not negative Integer field changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(10, 190, 100, 30)).setLabelText("Float").setValue("0.0").setConstraint(TextFieldFloatConstraint.create(true, 8)).addOnChangeAction((src) => {
+  platform.logInfo("Float field changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(10, 230, 100, 30)).setLabelText("Not negative Float").setValue("0.0").setConstraint(TextFieldFloatConstraint.create(false, 8)).addOnChangeAction((src) => {
+  platform.logInfo("Not negative Float field changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(120, 70, 100, 30)).setLabelText("Read Only").setValue("Can't change").setReadOnly(true));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(120, 110, 100, 30)).setLabelText("Live Change").setValue("").setLiveChange(true).addOnChangeAction((src) => {
+  platform.logInfo("Live Change field changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(120, 150, 100, 30)).setLabelText("Disabled").setValue("Disabled").setDisabled(true));
+    inputsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(230, 10)).setText("Sliders").setAlignment(TextAlignment.LEFT_TOP));
+    inputsTab.addComponent(Slider.create().setRegionFnc(UiRegionFncs.leftTop(230, 70, 200, 30)).setMin(0).setMax(100).setStep(1).setValue(20).addOnChangeAction((src) => {
+  platform.logInfo("Slider 1 changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(Slider.create().setRegionFnc(UiRegionFncs.leftTop(230, 110, 200, 30)).setMin(-1).setMax(1).setStep(0.25).setValue(0).addOnChangeAction((src) => {
+  platform.logInfo("Slider 2 changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(Slider.create().setRegionFnc(UiRegionFncs.leftTop(230, 150, 200, 30)).setDisabled(true).setMin(0).setMax(100).setStep(1).setValue(33).addOnChangeAction((src) => {
+  platform.logInfo("Slider 3 changed: "+(src).getValue());
+}));
+    let randomsTab = Tab.create();
+    tabs.addTab(randomsTab);
+    let gen = ObjectWrapper.create(XorShift32RandomGenerator.create(952045));
+    randomsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(10, 10)).setText("Seeded").setAlignment(TextAlignment.LEFT_TOP));
+    randomsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(10, 70, 100, 30)).setLabelText("Seed").setConstraint(TextFieldIntegerConstraint.create(false, 8)).setValue("952045").addOnChangeAction((src) => {
+  let tf = src;
+  let seed = Integer.parseInt(tf.getValue());
+  gen.setObject(XorShift32RandomGenerator.create(seed));
+  platform.logInfo("Updated seed to: "+seed);
+}));
+    randomsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 110, 100, 20)).setText("Next Int").addOnClickAction((evt) => {
+  platform.logInfo("Random Int: "+gen.getObject().nextInt(0, 1000));
+}));
+    randomsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 140, 100, 20)).setText("Next Float").addOnClickAction((evt) => {
+  platform.logInfo("Random Float: "+gen.getObject().nextFloat(0, 1000));
+}));
     this.ui.subscribe(drivers);
   }
 
   leave(drivers) {
-    drivers.getDriver("AudioDriver").getMixer().stopAll();
     this.ui.unsubscribe(drivers);
   }
 
-  getPlaySoundAction(mixer, trackId, gainSlider) {
-    let res = (evtSource) => {
-      mixer.preparePlayback(AudioPlaybackId.of(Randoms.nextAlphabetic(10)), trackId).setBusId(AudioBusId.SFX).setAbsolute(true).setGain(gainSlider.getValue()).play();
-    };
-    return res;
-  }
-
-  getToggleMusic1Action(mixer, button, gainSlider) {
-    let res = (evtSource) => {
-      if (button.isToggledOn()) {
-        mixer.preparePlayback(AudioApp01.MUSIC_1_PLAYBACK_ID, AudioTrackId.of("alexander-ehlers-flags")).setBusId(AudioBusId.MUSIC).setLoop(true).setAbsolute(false).setGain(gainSlider.getValue()).play();
-      }
-      else {
-        let control = mixer.getPlaybackNonStrict(AudioApp01.MUSIC_1_PLAYBACK_ID);
-        if (control!=null) {
-          control.stop();
-        }
-      }
-    };
-    return res;
-  }
-
-  getToggleMusic2Action(mixer, button, gainSlider) {
-    let res = (evtSource) => {
-      if (button.isToggledOn()) {
-        mixer.preparePlayback(AudioApp01.MUSIC_2_PLAYBACK_ID, AudioTrackId.of("alexander-ehlers-waking-the-devil")).setBusId(AudioBusId.MUSIC).setLoop(true).setAbsolute(false).setGain(gainSlider.getValue()).play();
-      }
-      else {
-        let control = mixer.getPlaybackNonStrict(AudioApp01.MUSIC_2_PLAYBACK_ID);
-        if (control!=null) {
-          control.stop();
-        }
-      }
-    };
-    return res;
-  }
-
 }
-classRegistry.AudioApp01 = AudioApp01;
+classRegistry.UiTestApp = UiTestApp;
 
 
 // -------------------------------------
@@ -39773,7 +39525,7 @@ async function main() {
     drivers = new DriverProvider();
     resizeCanvas();
     drivers.getDriver("GraphicsDriver").init();
-    tyracornApp = TyracornScreenApp.create(BasicLoadingScreen.simpleTap("asset:packages/images.tap", "loading"), new AudioApp01());
+    tyracornApp = TyracornScreenApp.create(BasicLoadingScreen.simpleTap("asset:packages/images.tap", "loading"), new UiTestApp());
 
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('mousemove', handleMouseMove);
