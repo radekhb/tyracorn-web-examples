@@ -7,7 +7,7 @@ let tyracornApp;
 let drivers;
 let appLoadingFutures;  // List<Future<?>>
 let time = 0.0;
-const basePath = "/tyracorn-web-examples/basic-app-01";
+const basePath = "/tyracorn-web-examples/basic-app-03";
 const assetsDirName = "/null";
 const localStoragePrefix = "app.";
 let mouseDown = false;
@@ -2369,12 +2369,39 @@ class WebPlatformDriver {
     }
 
     /**
+     * Returns performance tier of the platform.
+     * This is the performance based on the properties that are directly obtainable from the platform.
+     * For example whether platform is native or a web browser. Or whether this is likely a mobile device or not.
+     * Therefore the tier might not necessarily reflect the actual performance.
+     * Typical usage of this method is for establishing initial application performance related baseline during application startup
+     * so the application runs smoothly right from the launch.
+     *
+     * @return {PerformanceTier} performance tier of the platform
+     */
+    gerPerformanceTier() {
+        if (this.isMobileDevice()) {
+            return PerformanceTier.LOW;
+        } else {
+            return PerformanceTier.MEDIUM;
+        }
+    }
+
+    /**
      * Returns whether application can exit or not.
      *
      * @return {Boolean} whether the is can exit not
      */
     isExitable() {
         return false;
+    }
+
+    /**
+     * Returns whether this is a mobile device or not.
+     * 
+     * @returns {Boolean} whether this is a mobile device or not
+     */
+    isMobileDevice() {
+        return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
     }
 
     /**
@@ -11888,6 +11915,55 @@ class RefIdType {
 
 }
 classRegistry.RefIdType = RefIdType;
+const createPerformanceTier = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
+      }
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const PerformanceTier = Object.freeze({
+  HIGH: createPerformanceTier("HIGH"),
+  MEDIUM: createPerformanceTier("MEDIUM"),
+  LOW: createPerformanceTier("LOW"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
+      }
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
 class TyracornApp {
   getClass() {
     return "TyracornApp";
@@ -37915,7 +37991,6 @@ classRegistry.World = World;
 class RigidBodyWorld extends World {
   static AMBIENT_LIGHTS = Dut.immutableList(Light.directional(LightColor.AMBIENT_WHITE, Vec3.DOWN));
   static MAX_SHADOW_MAPS = 6;
-  static NUM_CASCADES = 2;
   static CASCADE_SPLIT_LAMBDA = 0.75;
   assetManager;
   gDriver;
@@ -37931,6 +38006,7 @@ class RigidBodyWorld extends World {
   shadowMapSize;
   modelAabbs;
   cumDt = 0;
+  numShadowCascades = 3;
   constructor() {
     super();
   }
@@ -38094,7 +38170,7 @@ class RigidBodyWorld extends World {
         let dir = lookAt.subAndNormalize(pos);
         if (lcmp.isShadow()) {
           let str = lcmp.getShadowMapStrategy();
-          let numBuffers = str.getType().equals(ShadowMapStrategyType.CASCADE)?RigidBodyWorld.NUM_CASCADES:1;
+          let numBuffers = str.getType().equals(ShadowMapStrategyType.CASCADE)?this.numShadowCascades:1;
           let sbs = this.allocateLightShadowBufferIds(sbidx.get(0), numBuffers);
           sbidx.set(0, sbidx.get(0)+numBuffers);
           let smap = null;
@@ -38209,12 +38285,12 @@ class RigidBodyWorld extends World {
     let logNear = FMath.max(near, far*0.001);
     let res = new ArrayList();
     let start = 0;
-    for (let i = 1; i<=RigidBodyWorld.NUM_CASCADES; ++i) {
-      let p = i/RigidBodyWorld.NUM_CASCADES;
+    for (let i = 1; i<=this.numShadowCascades; ++i) {
+      let p = i/this.numShadowCascades;
       let logDist = logNear*FMath.pow(far/logNear, p);
       let uniDist = near+(far-near)*p;
       let dist = RigidBodyWorld.CASCADE_SPLIT_LAMBDA*logDist+(1-RigidBodyWorld.CASCADE_SPLIT_LAMBDA)*uniDist;
-      let end = i==RigidBodyWorld.NUM_CASCADES?1:(dist-near)/(far-near);
+      let end = i==this.numShadowCascades?1:(dist-near)/(far-near);
       res.add(this.calculateFrustumCamera(viewFrustum.slice(start, end), lightDir, worldAabb));
       start = end;
     }
@@ -38295,6 +38371,9 @@ class RigidBodyWorld extends World {
   }
 
   static create(drivers) {
+    let platform = drivers.getDriver("PlatformDriver");
+    let perfTier = platform.gerPerformanceTier();
+    platform.logInfo("Performance Tier: "+perfTier.toString());
     let res = new RigidBodyWorld();
     res.assetManager = drivers.getDriver("AssetManager");
     res.collisionManager = BroadphaseCollisionManager.create(0.005);
@@ -38304,7 +38383,21 @@ class RigidBodyWorld extends World {
     res.solver = SequentialSolver.create(res.timeStep);
     res.gDriver = drivers.getDriver("GraphicsDriver");
     res.audioMixer = drivers.getDriver("AudioDriver").getMixer();
-    res.shadowMapSize = res.gDriver.getProfile().getMaxShadowMapSize()/2;
+    res.shadowMapSize = res.gDriver.getProfile().getMaxShadowMapSize();
+    if (perfTier.equals(PerformanceTier.HIGH)) {
+      res.numShadowCascades = 3;
+    }
+    else if (perfTier.equals(PerformanceTier.MEDIUM)) {
+      res.numShadowCascades = 2;
+    }
+    else if (perfTier.equals(PerformanceTier.LOW)) {
+      res.numShadowCascades = 2;
+      res.shadowMapSize = IMath.min(1024, FMath.trunc(res.shadowMapSize/2));
+    }
+    else {
+      throw new Error("unsupported performance tier: "+perfTier.toString());
+    }
+    platform.logInfo("numShadowCascades =  "+res.numShadowCascades+", shadowMapSize = "+res.shadowMapSize);
     let sbids = new ArrayList();
     for (let i = 1; i<=RigidBodyWorld.MAX_SHADOW_MAPS; ++i) {
       let sbid = ShadowBufferId.of("physicsWorld.shadow."+i);
@@ -38900,18 +38993,16 @@ class BoxMeshFactory {
 
 }
 classRegistry.BoxMeshFactory = BoxMeshFactory;
-class BasicApp01 extends TyracornApp {
-  box1 = MeshId.of("box1");
-  box2 = MeshId.of("box2");
-  box3 = MeshId.of("box3");
-  boxT = MeshId.of("boxT");
+class BasicApp03 extends TyracornApp {
+  box = MeshId.of("box");
+  whiteBox = MeshId.of("white-box");
   time = 0;
   constructor() {
     super();
   }
 
   getClass() {
-    return "BasicApp01";
+    return "BasicApp03";
   }
 
   move(drivers, dt) {
@@ -38921,27 +39012,36 @@ class BasicApp01 extends TyracornApp {
     let fovy = aspect>=1?FMath.toRadians(60):FMath.toRadians(90);
     let m = 2*FMath.sin(this.time/3);
     let cam = Camera.persp(fovy, aspect, 1.0, 50.0).lookAt(Vec3.create(m, 2, 7), Vec3.ZERO, Vec3.create(0, 1, 0));
+    let dirLight = Light.directional(LightColor.create(Rgb.gray(0.4), Rgb.gray(0.6), Rgb.gray(0.6)), Vec3.create(-0.3, -0.8, -0.4).normalize());
+    let pointLight = Light.pointQadratic(LightColor.create(Rgb.BLACK, Rgb.BLUE, Rgb.WHITE), Vec3.create(0, 0, 3.6), 4);
+    let spotLightColor = LightColor.create(Rgb.BLACK, Rgb.WHITE, Rgb.WHITE);
+    let spotLightCone = LightCone.create(FMath.PI/9, FMath.PI/6);
+    let spotLight1 = Light.spotQuadratic(spotLightColor, Vec3.create(0, 2, 0), Vec3.create(0.4+m, -1, 0.2).normalize(), 8, spotLightCone);
+    let spotLight2 = Light.spotQuadratic(spotLightColor, Vec3.create(0, 2, 0), Vec3.create(0.4, -1, 0.2+m/2).normalize(), 8, spotLightCone);
     gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
-    let renderer = gDriver.startRenderer("ColorRenderer", BasicEnvironment.create(cam));
-    renderer.render(this.box1, Interpolation.ZERO, Mat44.trans(0, -1, 0).mul(Mat44.scale(20, 1, 20)));
-    renderer.render(this.box1, Interpolation.ZERO, Mat44.trans(-4, 0, -2).mul(Mat44.rotX(this.time/2)));
-    renderer.render(this.box2, Interpolation.ZERO, Mat44.trans(-4, 0, 0).mul(Mat44.rotY(this.time/1)));
-    renderer.render(this.box3, Interpolation.ZERO, Mat44.trans(-4, 0, 2).mul(Mat44.rotZ(this.time/0.4)));
-    renderer.render(this.box1, Interpolation.ZERO, Mat44.trans(-2, 0, 0));
-    renderer.renderTransparent(this.boxT, Interpolation.ZERO, Mat44.trans(-2, 0, 2), BlendType.ALPHA);
-    renderer.render(this.box2, Interpolation.ZERO, Mat44.trans(0, 0, 0));
-    renderer.renderTransparent(this.boxT, Interpolation.ZERO, Mat44.trans(0, 0, 2), BlendType.ADDITIVE);
-    renderer.render(this.box3, Interpolation.ZERO, Mat44.trans(2, 0, 0));
-    renderer.renderTransparent(this.boxT, Interpolation.ZERO, Mat44.trans(2, 0, 2), BlendType.MULTIPLICATIVE);
-    renderer.end();
+    let objRenderer = gDriver.startRenderer("SceneRenderer", SceneEnvironment.createLights(cam, Dut.list(dirLight, pointLight, spotLight1, spotLight2)));
+    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, -1, 0).mul(Mat44.scale(20, 1, 20)), Material.WHITE_PLASTIC);
+    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(-3, 0, -3), Material.GOLD);
+    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, 0, -3), Material.SILVER);
+    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(3, 0, -3), Material.COPPER);
+    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(-3, 0, 0), Material.GOLD);
+    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, 0, 0), Material.SILVER);
+    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(3, 0, 0), Material.COPPER);
+    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(-3, 0, 3), Material.GOLD);
+    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, 0, 3), Material.SILVER);
+    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(3, 0, 3), Material.WHITE_PLASTIC);
+    objRenderer.end();
+    let crndr = gDriver.startRenderer("ColorRenderer", BasicEnvironment.create(cam));
+    crndr.render(this.whiteBox, Interpolation.ZERO, Mat44.trans(pointLight.getPos()).mul(Mat44.scale(0.05)));
+    crndr.render(this.whiteBox, Interpolation.ZERO, Mat44.trans(spotLight1.getPos()).mul(Mat44.scale(0.05)));
+    crndr.render(this.whiteBox, Interpolation.ZERO, Mat44.trans(spotLight2.getPos()).mul(Mat44.scale(0.05)));
+    crndr.end();
   }
 
   init(drivers, properties) {
     let assets = drivers.getDriver("AssetManager");
-    assets.put(this.box1, BoxMeshFactory.rgbBox(Rgb.RED, Rgb.GREEN, Rgb.BLUE, Rgb.WHITE));
-    assets.put(this.box2, BoxMeshFactory.rgbBox(Rgb.GREEN, Rgb.GREEN, Rgb.create(1, 1, 0), Rgb.BLUE));
-    assets.put(this.box3, BoxMeshFactory.rgbBox(Rgb.create(1, 0, 1), Rgb.GREEN, Rgb.create(0, 1, 1), Rgb.BLUE));
-    assets.put(this.boxT, BoxMeshFactory.rgbaBox(Rgb.WHITE, Rgb.BLUE, Rgb.create(1, 0, 1), Rgb.RED, 0.5));
+    assets.put(this.box, BoxMeshFactory.fabricBox());
+    assets.put(this.whiteBox, BoxMeshFactory.rgbBox(1, 1, 1));
     return Collections.emptyList();
   }
 
@@ -38949,7 +39049,7 @@ class BasicApp01 extends TyracornApp {
   }
 
 }
-classRegistry.BasicApp01 = BasicApp01;
+classRegistry.BasicApp03 = BasicApp03;
 
 
 // -------------------------------------
@@ -39334,7 +39434,7 @@ async function main() {
     drivers = new DriverProvider();
     resizeCanvas();
     drivers.getDriver("GraphicsDriver").init();
-    tyracornApp = new BasicApp01();
+    tyracornApp = new BasicApp03();
 
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('mousemove', handleMouseMove);

@@ -2369,12 +2369,39 @@ class WebPlatformDriver {
     }
 
     /**
+     * Returns performance tier of the platform.
+     * This is the performance based on the properties that are directly obtainable from the platform.
+     * For example whether platform is native or a web browser. Or whether this is likely a mobile device or not.
+     * Therefore the tier might not necessarily reflect the actual performance.
+     * Typical usage of this method is for establishing initial application performance related baseline during application startup
+     * so the application runs smoothly right from the launch.
+     *
+     * @return {PerformanceTier} performance tier of the platform
+     */
+    gerPerformanceTier() {
+        if (this.isMobileDevice()) {
+            return PerformanceTier.LOW;
+        } else {
+            return PerformanceTier.MEDIUM;
+        }
+    }
+
+    /**
      * Returns whether application can exit or not.
      *
      * @return {Boolean} whether the is can exit not
      */
     isExitable() {
         return false;
+    }
+
+    /**
+     * Returns whether this is a mobile device or not.
+     * 
+     * @returns {Boolean} whether this is a mobile device or not
+     */
+    isMobileDevice() {
+        return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
     }
 
     /**
@@ -11888,6 +11915,55 @@ class RefIdType {
 
 }
 classRegistry.RefIdType = RefIdType;
+const createPerformanceTier = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
+      }
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const PerformanceTier = Object.freeze({
+  HIGH: createPerformanceTier("HIGH"),
+  MEDIUM: createPerformanceTier("MEDIUM"),
+  LOW: createPerformanceTier("LOW"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
+      }
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
 class TyracornApp {
   getClass() {
     return "TyracornApp";
@@ -37915,7 +37991,6 @@ classRegistry.World = World;
 class RigidBodyWorld extends World {
   static AMBIENT_LIGHTS = Dut.immutableList(Light.directional(LightColor.AMBIENT_WHITE, Vec3.DOWN));
   static MAX_SHADOW_MAPS = 6;
-  static NUM_CASCADES = 2;
   static CASCADE_SPLIT_LAMBDA = 0.75;
   assetManager;
   gDriver;
@@ -37931,6 +38006,7 @@ class RigidBodyWorld extends World {
   shadowMapSize;
   modelAabbs;
   cumDt = 0;
+  numShadowCascades = 3;
   constructor() {
     super();
   }
@@ -38094,7 +38170,7 @@ class RigidBodyWorld extends World {
         let dir = lookAt.subAndNormalize(pos);
         if (lcmp.isShadow()) {
           let str = lcmp.getShadowMapStrategy();
-          let numBuffers = str.getType().equals(ShadowMapStrategyType.CASCADE)?RigidBodyWorld.NUM_CASCADES:1;
+          let numBuffers = str.getType().equals(ShadowMapStrategyType.CASCADE)?this.numShadowCascades:1;
           let sbs = this.allocateLightShadowBufferIds(sbidx.get(0), numBuffers);
           sbidx.set(0, sbidx.get(0)+numBuffers);
           let smap = null;
@@ -38209,12 +38285,12 @@ class RigidBodyWorld extends World {
     let logNear = FMath.max(near, far*0.001);
     let res = new ArrayList();
     let start = 0;
-    for (let i = 1; i<=RigidBodyWorld.NUM_CASCADES; ++i) {
-      let p = i/RigidBodyWorld.NUM_CASCADES;
+    for (let i = 1; i<=this.numShadowCascades; ++i) {
+      let p = i/this.numShadowCascades;
       let logDist = logNear*FMath.pow(far/logNear, p);
       let uniDist = near+(far-near)*p;
       let dist = RigidBodyWorld.CASCADE_SPLIT_LAMBDA*logDist+(1-RigidBodyWorld.CASCADE_SPLIT_LAMBDA)*uniDist;
-      let end = i==RigidBodyWorld.NUM_CASCADES?1:(dist-near)/(far-near);
+      let end = i==this.numShadowCascades?1:(dist-near)/(far-near);
       res.add(this.calculateFrustumCamera(viewFrustum.slice(start, end), lightDir, worldAabb));
       start = end;
     }
@@ -38295,6 +38371,9 @@ class RigidBodyWorld extends World {
   }
 
   static create(drivers) {
+    let platform = drivers.getDriver("PlatformDriver");
+    let perfTier = platform.gerPerformanceTier();
+    platform.logInfo("Performance Tier: "+perfTier.toString());
     let res = new RigidBodyWorld();
     res.assetManager = drivers.getDriver("AssetManager");
     res.collisionManager = BroadphaseCollisionManager.create(0.005);
@@ -38304,7 +38383,21 @@ class RigidBodyWorld extends World {
     res.solver = SequentialSolver.create(res.timeStep);
     res.gDriver = drivers.getDriver("GraphicsDriver");
     res.audioMixer = drivers.getDriver("AudioDriver").getMixer();
-    res.shadowMapSize = res.gDriver.getProfile().getMaxShadowMapSize()/2;
+    res.shadowMapSize = res.gDriver.getProfile().getMaxShadowMapSize();
+    if (perfTier.equals(PerformanceTier.HIGH)) {
+      res.numShadowCascades = 3;
+    }
+    else if (perfTier.equals(PerformanceTier.MEDIUM)) {
+      res.numShadowCascades = 2;
+    }
+    else if (perfTier.equals(PerformanceTier.LOW)) {
+      res.numShadowCascades = 2;
+      res.shadowMapSize = IMath.min(1024, FMath.trunc(res.shadowMapSize/2));
+    }
+    else {
+      throw new Error("unsupported performance tier: "+perfTier.toString());
+    }
+    platform.logInfo("numShadowCascades =  "+res.numShadowCascades+", shadowMapSize = "+res.shadowMapSize);
     let sbids = new ArrayList();
     for (let i = 1; i<=RigidBodyWorld.MAX_SHADOW_MAPS; ++i) {
       let sbid = ShadowBufferId.of("physicsWorld.shadow."+i);

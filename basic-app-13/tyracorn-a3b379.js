@@ -7,8 +7,8 @@ let tyracornApp;
 let drivers;
 let appLoadingFutures;  // List<Future<?>>
 let time = 0.0;
-const basePath = "/tyracorn-web-examples/audio-app-01";
-const assetsDirName = "/assets-1af9d1";
+const basePath = "/tyracorn-web-examples/basic-app-13";
+const assetsDirName = "/assets-4c40cb";
 const localStoragePrefix = "app.";
 let mouseDown = false;
 let mouseLastDragX = 0;
@@ -2369,12 +2369,39 @@ class WebPlatformDriver {
     }
 
     /**
+     * Returns performance tier of the platform.
+     * This is the performance based on the properties that are directly obtainable from the platform.
+     * For example whether platform is native or a web browser. Or whether this is likely a mobile device or not.
+     * Therefore the tier might not necessarily reflect the actual performance.
+     * Typical usage of this method is for establishing initial application performance related baseline during application startup
+     * so the application runs smoothly right from the launch.
+     *
+     * @return {PerformanceTier} performance tier of the platform
+     */
+    gerPerformanceTier() {
+        if (this.isMobileDevice()) {
+            return PerformanceTier.LOW;
+        } else {
+            return PerformanceTier.MEDIUM;
+        }
+    }
+
+    /**
      * Returns whether application can exit or not.
      *
      * @return {Boolean} whether the is can exit not
      */
     isExitable() {
         return false;
+    }
+
+    /**
+     * Returns whether this is a mobile device or not.
+     * 
+     * @returns {Boolean} whether this is a mobile device or not
+     */
+    isMobileDevice() {
+        return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
     }
 
     /**
@@ -11888,6 +11915,55 @@ class RefIdType {
 
 }
 classRegistry.RefIdType = RefIdType;
+const createPerformanceTier = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
+      }
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const PerformanceTier = Object.freeze({
+  HIGH: createPerformanceTier("HIGH"),
+  MEDIUM: createPerformanceTier("MEDIUM"),
+  LOW: createPerformanceTier("LOW"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
+      }
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
 class TyracornApp {
   getClass() {
     return "TyracornApp";
@@ -37915,7 +37991,6 @@ classRegistry.World = World;
 class RigidBodyWorld extends World {
   static AMBIENT_LIGHTS = Dut.immutableList(Light.directional(LightColor.AMBIENT_WHITE, Vec3.DOWN));
   static MAX_SHADOW_MAPS = 6;
-  static NUM_CASCADES = 2;
   static CASCADE_SPLIT_LAMBDA = 0.75;
   assetManager;
   gDriver;
@@ -37931,6 +38006,7 @@ class RigidBodyWorld extends World {
   shadowMapSize;
   modelAabbs;
   cumDt = 0;
+  numShadowCascades = 3;
   constructor() {
     super();
   }
@@ -38094,7 +38170,7 @@ class RigidBodyWorld extends World {
         let dir = lookAt.subAndNormalize(pos);
         if (lcmp.isShadow()) {
           let str = lcmp.getShadowMapStrategy();
-          let numBuffers = str.getType().equals(ShadowMapStrategyType.CASCADE)?RigidBodyWorld.NUM_CASCADES:1;
+          let numBuffers = str.getType().equals(ShadowMapStrategyType.CASCADE)?this.numShadowCascades:1;
           let sbs = this.allocateLightShadowBufferIds(sbidx.get(0), numBuffers);
           sbidx.set(0, sbidx.get(0)+numBuffers);
           let smap = null;
@@ -38209,12 +38285,12 @@ class RigidBodyWorld extends World {
     let logNear = FMath.max(near, far*0.001);
     let res = new ArrayList();
     let start = 0;
-    for (let i = 1; i<=RigidBodyWorld.NUM_CASCADES; ++i) {
-      let p = i/RigidBodyWorld.NUM_CASCADES;
+    for (let i = 1; i<=this.numShadowCascades; ++i) {
+      let p = i/this.numShadowCascades;
       let logDist = logNear*FMath.pow(far/logNear, p);
       let uniDist = near+(far-near)*p;
       let dist = RigidBodyWorld.CASCADE_SPLIT_LAMBDA*logDist+(1-RigidBodyWorld.CASCADE_SPLIT_LAMBDA)*uniDist;
-      let end = i==RigidBodyWorld.NUM_CASCADES?1:(dist-near)/(far-near);
+      let end = i==this.numShadowCascades?1:(dist-near)/(far-near);
       res.add(this.calculateFrustumCamera(viewFrustum.slice(start, end), lightDir, worldAabb));
       start = end;
     }
@@ -38295,6 +38371,9 @@ class RigidBodyWorld extends World {
   }
 
   static create(drivers) {
+    let platform = drivers.getDriver("PlatformDriver");
+    let perfTier = platform.gerPerformanceTier();
+    platform.logInfo("Performance Tier: "+perfTier.toString());
     let res = new RigidBodyWorld();
     res.assetManager = drivers.getDriver("AssetManager");
     res.collisionManager = BroadphaseCollisionManager.create(0.005);
@@ -38304,7 +38383,21 @@ class RigidBodyWorld extends World {
     res.solver = SequentialSolver.create(res.timeStep);
     res.gDriver = drivers.getDriver("GraphicsDriver");
     res.audioMixer = drivers.getDriver("AudioDriver").getMixer();
-    res.shadowMapSize = res.gDriver.getProfile().getMaxShadowMapSize()/2;
+    res.shadowMapSize = res.gDriver.getProfile().getMaxShadowMapSize();
+    if (perfTier.equals(PerformanceTier.HIGH)) {
+      res.numShadowCascades = 3;
+    }
+    else if (perfTier.equals(PerformanceTier.MEDIUM)) {
+      res.numShadowCascades = 2;
+    }
+    else if (perfTier.equals(PerformanceTier.LOW)) {
+      res.numShadowCascades = 2;
+      res.shadowMapSize = IMath.min(1024, FMath.trunc(res.shadowMapSize/2));
+    }
+    else {
+      throw new Error("unsupported performance tier: "+perfTier.toString());
+    }
+    platform.logInfo("numShadowCascades =  "+res.numShadowCascades+", shadowMapSize = "+res.shadowMapSize);
     let sbids = new ArrayList();
     for (let i = 1; i<=RigidBodyWorld.MAX_SHADOW_MAPS; ++i) {
       let sbid = ShadowBufferId.of("physicsWorld.shadow."+i);
@@ -38836,130 +38929,20 @@ classRegistry.Scene = Scene;
 // Transslates app specific code
 // -------------------------------------
 
-class SlotUis {
-  static SLOT_HEIGHT = 120;
-  static BUTTON_HEIGHT = 100;
-  static PADDING_LEFT_RIGHT = 50;
-  constructor() {
-  }
-
-  getClass() {
-    return "SlotUis";
-  }
-
-  static prepareScaledFonts(drivers) {
-    let assets = drivers.getDriver("AssetManager");
-    Fonts.prepareScaledFonts(assets, Dut.set(50, 75, 100));
-  }
-
-  static createUiSizeFnc() {
-    return UiSizeFncs.identity();
-  }
-
-  static createDefaultStyler() {
-    return DefaultUiStyler.create().setH1Font(FontId.of("kenny-mini-100")).setLargeTextFont(FontId.of("kenny-mini-75")).setMediumTextFont(FontId.of("kenny-mini-50")).setSmallTextFont(FontId.of("kenny-mini-40")).setButtonLabelFont(FontId.of("kenny-mini-50")).setPanelBackgroundColor(Rgba.create(0, 0, 0, 0.3)).setPanelBorderColor(Rgba.create(0, 0, 0, 0.7)).setSliderUnitSize(40);
-  }
-
-  static createTitleLabel(text) {
-    return Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.centerTop(SlotUis.SLOT_HEIGHT/2)).setText(text).setAlignment(TextAlignment.CENTER);
-  }
-
-  static createPanel916() {
-    return Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setClipRegion(false).setInnerSizeFnc((size) => {
-  return Size2.create(900, 1600);
-}).setRegionFnc((t) => {
-  let n16 = 9/16;
-  if (t.aspect()>n16) {
-    return Rect2.create(t.width()/2-(t.height()*n16)/2, 0, t.height()*n16, t.height());
-  }
-  else {
-    return Rect2.create(0, 0, t.width(), t.height());
-  }
-});
-  }
-
-  static createFormLabel(text) {
-    return Label.create().addTrait(UiComponentTrait.M).setText(text).setAlignment(TextAlignment.RIGHT_CENTER);
-  }
-
-  static createTitleScreenBg() {
-    return ImageView.create().setTexture("title-screen").setRegionFnc(UiRegionFncs.full());
-  }
-
-  static createOverlayPanel(startSlot, numSlots, padding) {
-    let pd = padding?0.5:0;
-    return Panel.create().setRegionFnc(UiRegionFncs.centerTop((startSlot-pd)*SlotUis.SLOT_HEIGHT, 850, (numSlots+2*pd)*SlotUis.SLOT_HEIGHT));
-  }
-
-  static createPreviousTabBtnRegionFnc(slot) {
-    return (size) => {
-      return Rect2.create(SlotUis.PADDING_LEFT_RIGHT, slot*SlotUis.SLOT_HEIGHT, SlotUis.BUTTON_HEIGHT, SlotUis.BUTTON_HEIGHT);
-    };
-  }
-
-  static createNextTabBtnRegionFnc(slot) {
-    return (size) => {
-      return Rect2.create(size.width()-SlotUis.BUTTON_HEIGHT-SlotUis.PADDING_LEFT_RIGHT, slot*SlotUis.SLOT_HEIGHT, SlotUis.BUTTON_HEIGHT, SlotUis.BUTTON_HEIGHT);
-    };
-  }
-
-  static createMediumBtn(label, slot, disabled, action) {
-    return Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.centerTop(slot*SlotUis.SLOT_HEIGHT, 600, 100)).setText(label).setDisabled(disabled).addOnClickAction(action);
-  }
-
-  static createLeftMediumBtn(label, slot, disabled, action) {
-    return Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.leftTop(SlotUis.PADDING_LEFT_RIGHT, slot*SlotUis.SLOT_HEIGHT, 450-SlotUis.PADDING_LEFT_RIGHT*1.5, SlotUis.BUTTON_HEIGHT)).setText(label).setDisabled(disabled).addOnClickAction(action);
-  }
-
-  static createRightMediumBtn(label, slot, disabled, action) {
-    return Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.leftTop(450+SlotUis.PADDING_LEFT_RIGHT*0.5, slot*SlotUis.SLOT_HEIGHT, 450-SlotUis.PADDING_LEFT_RIGHT*1.5, SlotUis.BUTTON_HEIGHT)).setText(label).setDisabled(disabled).addOnClickAction(action);
-  }
-
-  slotRegionFnc(slot) {
-    return (size) => {
-      return Rect2.create(0, slot*SlotUis.SLOT_HEIGHT, size.width(), SlotUis.SLOT_HEIGHT);
-    };
-  }
-
-  squareImage(texture, startSlot, numSlots) {
-    let size = SlotUis.SLOT_HEIGHT*numSlots-20;
-    return ImageView.create().setTexture(texture).setRegionFnc(UiRegionFncs.centerTop(startSlot*SlotUis.SLOT_HEIGHT, size, size));
-  }
-
-  pauseBtn(action) {
-    return Button.create().addTrait(UiComponentTrait.HAMBURGER).setRegionFnc(UiRegionFncs.rightTop(75, 0, 75, 75)).addOnClickAction(action);
-  }
-
-  exitBtn(action) {
-    return Button.create().addTrait(UiComponentTrait.CROSS).setRegionFnc(UiRegionFncs.rightTop(75, 0, 75, 75)).addOnClickAction(action);
-  }
-
-}
-classRegistry.SlotUis = SlotUis;
-class EarPosControl extends UiComponent {
-  static EAR_TEXTURE_ID = TextureId.of("joystick-square-ear-top");
+class CustomLabel extends UiComponent {
   container;
-  styleKey;
-  regionFnc;
-  circle = true;
+  text;
+  posFnc;
+  font;
+  alignment;
   containerSize;
-  region;
-  radius;
-  trackedTouch = null;
-  dirTouch = Vec2.ZERO;
-  upKeyCodeMatcher = null;
-  downKeyCodeMatcher = null;
-  leftKeyCodeMatcher = null;
-  rightKeyCodeMatcher = null;
-  dirKey = Vec2.ZERO;
-  pressedKeys = new HashSet();
-  onDirChangeActions = new HashSet();
+  pos;
   constructor() {
     super();
   }
 
   getClass() {
-    return "EarPosControl";
+    return "CustomLabel";
   }
 
   guardInvariants() {
@@ -38973,208 +38956,88 @@ class EarPosControl extends UiComponent {
   }
 
   draw(painter) {
-    let style = this.container.getComponentStyle(this.styleKey);
-    let dir = this.getDir();
-    painter.drawImage(style.getTextureId(UiComponentStylePropertyKey.BASE_TEXTURE), this.region, SpriteStyle.PIXEL_EDGE);
-    let inreg = Rect2.create(this.region.x()+this.region.width()*0.35+dir.x()*this.radius.x(), this.region.y()+this.region.height()*0.35-dir.y()*this.radius.y(), this.region.width()*0.3, this.region.height()*0.3);
-    painter.drawImage(EarPosControl.EAR_TEXTURE_ID, inreg, SpriteStyle.PIXEL_EDGE);
-  }
-
-  onTouchStart(id, pos, size) {
-    if (this.trackedTouch!=null) {
-      return false;
-    }
-    if (!this.region.isInside(pos)) {
-      return false;
-    }
-    this.trackedTouch = id;
-    this.dirTouch = this.calculateDirectionTouch(pos);
-    for (let act of this.onDirChangeActions) {
-      Functions.runUiEventAction(act, this);
-    }
-    return true;
-  }
-
-  onTouchMove(id, pos, size) {
-    if (this.trackedTouch==null||!id.equals(this.trackedTouch)) {
-      return false;
-    }
-    this.dirTouch = this.calculateDirectionTouch(pos);
-    for (let act of this.onDirChangeActions) {
-      Functions.runUiEventAction(act, this);
-    }
-    return true;
-  }
-
-  onTouchEnd(id, pos, size, cancel) {
-    if (this.trackedTouch==null||!id.equals(this.trackedTouch)) {
-      return false;
-    }
-    this.trackedTouch = null;
-    return true;
-  }
-
-  onKeyPressed(key) {
-    key = key.withUpperCharacter();
-    if (this.pressedKeys.contains(key)) {
-      return false;
-    }
-    this.pressedKeys.add(key);
-    this.dirKey = this.calculateDirectionKeys(this.pressedKeys);
-    for (let act of this.onDirChangeActions) {
-      Functions.runUiEventAction(act, this);
-    }
-    return false;
-  }
-
-  onKeyReleased(key) {
-    key = key.withUpperCharacter();
-    this.pressedKeys.remove(key);
-    this.dirKey = this.calculateDirectionKeys(this.pressedKeys);
-    for (let act of this.onDirChangeActions) {
-      Functions.runUiEventAction(act, this);
-    }
-    return false;
-  }
-
-  getDir() {
-    return this.dirKey.equals(Vec2.ZERO)?this.dirTouch:this.dirKey;
+    let color = null;
+    painter.drawText(this.text, this.pos, this.alignment, this.font, color);
   }
 
   onContainerResize(size) {
     this.containerSize = size;
-    this.region = Functions.apply(this.regionFnc, size);
-    this.radius = Vec2.create(this.region.width()*0.45, this.region.height()*0.45);
+    this.pos = Functions.apply(this.posFnc, size);
   }
 
-  addTrait(trait) {
-    Guard.notNull(trait, "trait cannot be null");
-    this.styleKey = this.styleKey.plusTrait(trait);
+  getText() {
+    return this.text;
+  }
+
+  setText(text) {
+    Guard.notNull(text, "text cannot be null");
+    this.text = text;
     return this;
   }
 
-  setRegionFnc(regionFnc) {
-    Guard.notNull(regionFnc, "regionFnc cannot be null");
-    this.regionFnc = regionFnc;
+  getPosFnc() {
+    return this.posFnc;
+  }
+
+  setPosFnc(posFnc) {
+    Guard.notNull(posFnc, "posFnc cannot be null");
+    this.posFnc = posFnc;
     this.onContainerResize(this.containerSize);
     return this;
   }
 
-  setCircle(circle) {
-    this.circle = circle;
+  getFont() {
+    return this.font;
+  }
+
+  setFont(font) {
+    Guard.notNull(font, "font cannot be null");
+    this.font = font;
     return this;
   }
 
-  setKeyCodeMatchers(upKeyCodeMatcher, downKeyCodeMatcher, leftKeyCodeMatcher, rightKeyCodeMatcher) {
-    if (upKeyCodeMatcher==null) {
-      Guard.beNull(upKeyCodeMatcher, "all or no matchers have to be null");
-      Guard.beNull(downKeyCodeMatcher, "all or no matchers have to be null");
-      Guard.beNull(leftKeyCodeMatcher, "all or no matchers have to be null");
-      Guard.beNull(rightKeyCodeMatcher, "all or no matchers have to be null");
-    }
-    else {
-      Guard.notNull(upKeyCodeMatcher, "all or no matchers have to be null");
-      Guard.notNull(downKeyCodeMatcher, "all or no matchers have to be null");
-      Guard.notNull(leftKeyCodeMatcher, "all or no matchers have to be null");
-      Guard.notNull(rightKeyCodeMatcher, "all or no matchers have to be null");
-    }
-    this.upKeyCodeMatcher = upKeyCodeMatcher;
-    this.downKeyCodeMatcher = downKeyCodeMatcher;
-    this.leftKeyCodeMatcher = leftKeyCodeMatcher;
-    this.rightKeyCodeMatcher = rightKeyCodeMatcher;
+  getAlignment() {
+    return this.alignment;
+  }
+
+  setAlignment(alignment) {
+    Guard.notNull(alignment, "alignment cannot be null");
+    this.alignment = alignment;
     return this;
-  }
-
-  addOnDirChangeAction(action) {
-    Guard.notNull(action, "action cannot be null");
-    this.onDirChangeActions.add(action);
-    return this;
-  }
-
-  calculateDirectionTouch(pos) {
-    let cx = this.region.centerX();
-    let cy = this.region.centerY();
-    if (this.circle) {
-      let res = Vec2.create((pos.x()-cx)/this.radius.x(), (cy-pos.y())/this.radius.y());
-      if (res.mag()>1) {
-        res = res.normalize();
-      }
-      return res;
-    }
-    else {
-      let res = Vec2.create(FMath.clamp((pos.x()-cx)/this.radius.x(), -1, 1), FMath.clamp((cy-pos.y())/this.radius.y(), -1, 1));
-      return res;
-    }
-  }
-
-  calculateDirectionKeys(keys) {
-    if (keys.isEmpty()||this.upKeyCodeMatcher==null) {
-      return Vec2.ZERO;
-    }
-    let res = Vec2.ZERO;
-    for (let key of keys) {
-      if (Functions.keyCodeMatches(this.upKeyCodeMatcher, key)) {
-        res = res.add(Vec2.create(0, 1));
-        break;
-      }
-    }
-    for (let key of keys) {
-      if (Functions.keyCodeMatches(this.downKeyCodeMatcher, key)) {
-        res = res.add(Vec2.create(0, -1));
-        break;
-      }
-    }
-    for (let key of keys) {
-      if (Functions.keyCodeMatches(this.leftKeyCodeMatcher, key)) {
-        res = res.add(Vec2.create(-1, 0));
-        break;
-      }
-    }
-    for (let key of keys) {
-      if (Functions.keyCodeMatches(this.rightKeyCodeMatcher, key)) {
-        res = res.add(Vec2.create(1, 0));
-        break;
-      }
-    }
-    if (this.circle&&res.mag()>1) {
-      res = res.normalize();
-    }
-    return res;
   }
 
   toString() {
   }
 
   static create() {
-    let res = new EarPosControl();
-    res.styleKey = UiComponentStyleKey.plain(UiComponentType.JOYSTICK);
-    res.regionFnc = UiRegionFncs.center(100, 25);
-    res.circle = true;
+    let res = new CustomLabel();
+    res.text = "";
+    res.alignment = TextAlignment.CENTER;
+    res.posFnc = UiPosFncs.center();
+    res.font = FontId.DEFAULT;
     res.containerSize = Size2.create(1, 1);
-    res.region = Functions.apply(res.regionFnc, res.containerSize);
-    res.radius = Vec2.create(res.region.width()*0.25, res.region.height()*0.25);
+    res.pos = Functions.apply(res.posFnc, res.containerSize);
     res.guardInvariants();
     return res;
   }
 
 }
-classRegistry.EarPosControl = EarPosControl;
-class AudioApp01 extends TyracornScreen {
-  static MUSIC_1_PLAYBACK_ID = AudioPlaybackId.of("music-1");
-  static MUSIC_2_PLAYBACK_ID = AudioPlaybackId.of("music-2");
+classRegistry.CustomLabel = CustomLabel;
+class BasicApp13 extends TyracornScreen {
+  time = 0;
   ui;
   constructor() {
     super();
   }
 
   getClass() {
-    return "AudioApp01";
+    return "BasicApp13";
   }
 
   move(drivers, screenManager, dt) {
+    this.time = this.time+dt;
     let gDriver = drivers.getDriver("GraphicsDriver");
     gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
-    gDriver.clearBuffers(BufferId.DEPTH);
     let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
     this.ui.move(dt);
     uiRenderer.render(this.ui);
@@ -39185,117 +39048,90 @@ class AudioApp01 extends TyracornScreen {
     let res = new ArrayList();
     let assets = drivers.getDriver("AssetManager");
     res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
-    res.add(assets.resolveAsync(Path.of("asset:packages/sounds.tap")));
-    res.add(assets.resolveAsync(Path.of("asset:packages/music.tap")));
+    res.add(assets.resolveAsync(Path.of("asset:packages/fonts-extra")));
     return res;
   }
 
   init(drivers, screenManager, properties) {
+    this.ui = StretchUi.create(UiSizeFncs.landscapePortrait(UiSizeFncs.constantHeight(500), UiSizeFncs.constantWidth(300)));
     let assets = drivers.getDriver("AssetManager");
-    SlotUis.prepareScaledFonts(drivers);
-    let audio = drivers.getDriver("AudioDriver");
-    let mixer = audio.getMixer().setPosScale(5);
-    this.ui = StretchUi.create(UiSizeFncs.landscapePortrait(UiSizeFncs.constantHeight(500), UiSizeFncs.constantWidth(420)));
-    this.ui = StretchUi.create(SlotUis.createUiSizeFnc()).setStyler(SlotUis.createDefaultStyler());
-    let panel916 = SlotUis.createPanel916();
-    this.ui.addComponent(panel916);
-    panel916.addComponent(SlotUis.createTitleLabel("Audio"));
-    panel916.addComponent(SlotUis.createFormLabel("Music Volume").setPosFnc(UiPosFncs.leftTop(350, 250)));
-    panel916.addComponent(Slider.create().setRegionFnc(UiRegionFncs.leftTop(400, 210, 450, 80)).setMin(0).setMax(1).setStep(0.01).setValue(1).addOnChangeAction((cmp) => {
-  let slider = cmp;
-  mixer.setBusGain(AudioBusId.MUSIC, slider.getValue());
-}));
-    panel916.addComponent(SlotUis.createFormLabel("Sound Volume").setPosFnc(UiPosFncs.leftTop(350, 350)));
-    panel916.addComponent(Slider.create().setRegionFnc(UiRegionFncs.leftTop(400, 310, 450, 80)).setMin(0).setMax(1).setStep(0.01).setValue(1).addOnChangeAction((cmp) => {
-  let slider = cmp;
-  mixer.setBusGain(AudioBusId.SFX, slider.getValue());
-}));
-    panel916.addComponent(EarPosControl.create().setCircle(false).addTrait(UiComponentTrait.SQUARE).setRegionFnc(UiRegionFncs.leftTop(350, 450, 200, 200)).addOnDirChangeAction((cmp) => {
-  let posCmp = cmp;
-  let p = posCmp.getDir();
-  mixer.setListenerTransform(Vec3.create(p.x(), 0, -p.y()), Vec3.BACKWARD, Vec3.UP);
-}));
-    let musis1VolSlider = Slider.create().setRegionFnc(UiRegionFncs.leftTop(400, 760, 450, 80)).setMin(0).setMax(1).setStep(0.01).setValue(1).addOnChangeAction((cmp) => {
-  let playback = mixer.getPlaybackNonStrict(AudioApp01.MUSIC_1_PLAYBACK_ID);
-  if (playback!=null) {
-    let slider = cmp;
-    playback.setGain(slider.getValue());
-  }
-});
-    panel916.addComponent(musis1VolSlider);
-    let music1Btn = ToggleButton.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.leftTop(50, 760, 300, 80)).setText("Music 1");
-    music1Btn.addOnToggleAction(this.getToggleMusic1Action(mixer, music1Btn, musis1VolSlider));
-    panel916.addComponent(music1Btn);
-    let musis2VolSlider = Slider.create().setRegionFnc(UiRegionFncs.leftTop(400, 860, 450, 80)).setMin(0).setMax(1).setStep(0.01).setValue(1).addOnChangeAction((cmp) => {
-  let playback = mixer.getPlaybackNonStrict(AudioApp01.MUSIC_2_PLAYBACK_ID);
-  if (playback!=null) {
-    let slider = cmp;
-    playback.setGain(slider.getValue());
-  }
-});
-    panel916.addComponent(musis2VolSlider);
-    let music2Btn = ToggleButton.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.leftTop(50, 860, 300, 80)).setText("Music 2");
-    music2Btn.addOnToggleAction(this.getToggleMusic2Action(mixer, music2Btn, musis2VolSlider));
-    panel916.addComponent(music2Btn);
-    let sound1VolSlider = Slider.create().setRegionFnc(UiRegionFncs.leftTop(400, 1010, 450, 80)).setMin(0).setMax(1).setStep(0.01).setValue(1);
-    panel916.addComponent(sound1VolSlider);
-    panel916.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.leftTop(50, 1010, 300, 80)).setText("Spell").addOnClickAction(this.getPlaySoundAction(mixer, AudioTrackId.of("spell1"), sound1VolSlider)));
-    let sound2VolSlider = Slider.create().setRegionFnc(UiRegionFncs.leftTop(400, 1110, 450, 80)).setMin(0).setMax(1).setStep(0.01).setValue(1);
-    panel916.addComponent(sound2VolSlider);
-    panel916.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.leftTop(50, 1110, 300, 80)).setText("Magic").addOnClickAction(this.getPlaySoundAction(mixer, AudioTrackId.of("magic1"), sound2VolSlider)));
-    let sound3VolSlider = Slider.create().setRegionFnc(UiRegionFncs.leftTop(400, 1210, 450, 80)).setMin(0).setMax(1).setStep(0.01).setValue(1);
-    panel916.addComponent(sound3VolSlider);
-    panel916.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.leftTop(50, 1210, 300, 80)).setText("Swing").addOnClickAction(this.getPlaySoundAction(mixer, AudioTrackId.of("swing1"), sound3VolSlider)));
+    let sizes = Dut.immutableList(12, 14, 16, 20, 24, 32, 48, 64, 72, 80);
+    Fonts.prepareScaledFonts(assets, Dut.copySet(sizes));
+    const fontIdBasess = Dut.immutableList("rubik-regular-", "rubik-bold-", "nobile-regular-", "kenny-blocks-", "kenny-future-", "kenny-future-square-", "kenny-bold-", "kenny-space-", "kenny-mini-", "kenny-thick-");
+    const label = CustomLabel.create().setText("Tyracorn").setFont(FontId.of("rubik-regular-32")).setPosFnc(UiPosFncs.center()).setAlignment(TextAlignment.CENTER);
+    const fontLabel = Label.create().setText("rubik-regular-32").setPosFnc(UiPosFncs.center(0, 160)).setAlignment(TextAlignment.CENTER_TOP);
+    let fontAct = (evtSource) => {
+      let oldFontId = label.getFont().id();
+      let oldSize = this.getFontSize(oldFontId);
+      let oldFontIdBase = this.getFontBase(oldFontId)+"-";
+      let newIdx = fontIdBasess.indexOf(oldFontIdBase)+1;
+      if (newIdx>=fontIdBasess.size()) {
+        newIdx = 0;
+      }
+      label.setFont(FontId.of(fontIdBasess.get(newIdx)+oldSize));
+      fontLabel.setText(fontIdBasess.get(newIdx)+oldSize);
+    };
+    const alignemnts = Dut.immutableList(TextAlignment.LEFT_TOP, TextAlignment.CENTER_TOP, TextAlignment.RIGHT_TOP, TextAlignment.LEFT_CENTER, TextAlignment.CENTER, TextAlignment.RIGHT_CENTER, TextAlignment.LEFT_BASE, TextAlignment.CENTER_BASE, TextAlignment.RIGHT_BASE, TextAlignment.LEFT_BOTTOM, TextAlignment.CENTER_BOTTOM, TextAlignment.RIGHT_BOTTOM);
+    let alignAct = (evtSource) => {
+      let idx = alignemnts.indexOf(label.getAlignment())+1;
+      if (idx>=alignemnts.size()) {
+        idx = 0;
+      }
+      label.setAlignment(alignemnts.get(idx));
+    };
+    const texts = Dut.immutableList("Tyracorn", "Hello World!!!", "I love you");
+    let textAct = (evtSource) => {
+      let idx = texts.indexOf(label.getText())+1;
+      if (idx>=texts.size()) {
+        idx = 0;
+      }
+      label.setText(texts.get(idx));
+    };
+    let sizeAct = (evtSource) => {
+      let oldFontId = label.getFont().id();
+      let oldSize = this.getFontSize(oldFontId);
+      let oldFontIdBase = this.getFontBase(oldFontId)+"-";
+      let newIdx = sizes.indexOf(oldSize)+1;
+      if (newIdx>=sizes.size()) {
+        newIdx = 0;
+      }
+      label.setFont(FontId.of(oldFontIdBase+sizes.get(newIdx)));
+      fontLabel.setText(oldFontIdBase+sizes.get(newIdx));
+    };
+    this.ui.addComponent(Panel.create().setRegionFnc(UiRegionFncs.center(5, 5)));
+    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(-130, 80, 120, 30)).setText("Font").addOnClickAction(fontAct));
+    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(10, 80, 120, 30)).setText("Alignment").addOnClickAction(alignAct));
+    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(-130, 120, 120, 30)).setText("Text").addOnClickAction(textAct));
+    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(10, 120, 120, 30)).setText("Size").addOnClickAction(sizeAct));
+    this.ui.addComponent(label);
+    this.ui.addComponent(fontLabel);
     if (drivers.getPlatform().isExitable()) {
-      panel916.addComponent(Button.create().addTrait(UiComponentTrait.XL).setRegionFnc(UiRegionFncs.leftTop(200, 1360, 500, 80)).setText("Exit").addOnClickAction(UiEventActions.exitApp(screenManager)));
+      this.ui.addComponent(PlayUis.createExitButton(UiEventActions.exitApp(screenManager)));
     }
     this.ui.subscribe(drivers);
   }
 
   leave(drivers) {
-    drivers.getDriver("AudioDriver").getMixer().stopAll();
     this.ui.unsubscribe(drivers);
   }
 
-  getPlaySoundAction(mixer, trackId, gainSlider) {
-    let res = (evtSource) => {
-      mixer.preparePlayback(AudioPlaybackId.of(Randoms.nextAlphabetic(10)), trackId).setBusId(AudioBusId.SFX).setAbsolute(true).setGain(gainSlider.getValue()).play();
-    };
+  getFontBase(fontName) {
+    let parts = fontName.split("-");
+    let res = parts[0];
+    for (let i = 1; i<parts.length-1; ++i) {
+      res = res+"-"+parts[i];
+    }
     return res;
   }
 
-  getToggleMusic1Action(mixer, button, gainSlider) {
-    let res = (evtSource) => {
-      if (button.isToggledOn()) {
-        mixer.preparePlayback(AudioApp01.MUSIC_1_PLAYBACK_ID, AudioTrackId.of("alexander-ehlers-flags")).setBusId(AudioBusId.MUSIC).setLoop(true).setAbsolute(false).setGain(gainSlider.getValue()).play();
-      }
-      else {
-        let control = mixer.getPlaybackNonStrict(AudioApp01.MUSIC_1_PLAYBACK_ID);
-        if (control!=null) {
-          control.stop();
-        }
-      }
-    };
-    return res;
-  }
-
-  getToggleMusic2Action(mixer, button, gainSlider) {
-    let res = (evtSource) => {
-      if (button.isToggledOn()) {
-        mixer.preparePlayback(AudioApp01.MUSIC_2_PLAYBACK_ID, AudioTrackId.of("alexander-ehlers-waking-the-devil")).setBusId(AudioBusId.MUSIC).setLoop(true).setAbsolute(false).setGain(gainSlider.getValue()).play();
-      }
-      else {
-        let control = mixer.getPlaybackNonStrict(AudioApp01.MUSIC_2_PLAYBACK_ID);
-        if (control!=null) {
-          control.stop();
-        }
-      }
-    };
-    return res;
+  getFontSize(fontName) {
+    let parts = fontName.split("-");
+    let resStr = parts[parts.length-1];
+    return Integer.parseInt(resStr);
   }
 
 }
-classRegistry.AudioApp01 = AudioApp01;
+classRegistry.BasicApp13 = BasicApp13;
 
 
 // -------------------------------------
@@ -39680,7 +39516,7 @@ async function main() {
     drivers = new DriverProvider();
     resizeCanvas();
     drivers.getDriver("GraphicsDriver").init();
-    tyracornApp = TyracornScreenApp.create(BasicLoadingScreen.simpleTap("asset:packages/images.tap", "loading"), new AudioApp01());
+    tyracornApp = TyracornScreenApp.create(BasicLoadingScreen.simpleTap("asset:packages/images.tap", "loading"), new BasicApp13());
 
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('mousemove', handleMouseMove);

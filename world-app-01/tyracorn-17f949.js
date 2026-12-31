@@ -7,8 +7,8 @@ let tyracornApp;
 let drivers;
 let appLoadingFutures;  // List<Future<?>>
 let time = 0.0;
-const basePath = "/tyracorn-web-examples/basic-app-13";
-const assetsDirName = "/assets-4c40cb";
+const basePath = "/tyracorn-web-examples/world-app-01";
+const assetsDirName = "/assets-55a107";
 const localStoragePrefix = "app.";
 let mouseDown = false;
 let mouseLastDragX = 0;
@@ -2369,12 +2369,39 @@ class WebPlatformDriver {
     }
 
     /**
+     * Returns performance tier of the platform.
+     * This is the performance based on the properties that are directly obtainable from the platform.
+     * For example whether platform is native or a web browser. Or whether this is likely a mobile device or not.
+     * Therefore the tier might not necessarily reflect the actual performance.
+     * Typical usage of this method is for establishing initial application performance related baseline during application startup
+     * so the application runs smoothly right from the launch.
+     *
+     * @return {PerformanceTier} performance tier of the platform
+     */
+    gerPerformanceTier() {
+        if (this.isMobileDevice()) {
+            return PerformanceTier.LOW;
+        } else {
+            return PerformanceTier.MEDIUM;
+        }
+    }
+
+    /**
      * Returns whether application can exit or not.
      *
      * @return {Boolean} whether the is can exit not
      */
     isExitable() {
         return false;
+    }
+
+    /**
+     * Returns whether this is a mobile device or not.
+     * 
+     * @returns {Boolean} whether this is a mobile device or not
+     */
+    isMobileDevice() {
+        return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
     }
 
     /**
@@ -11888,6 +11915,55 @@ class RefIdType {
 
 }
 classRegistry.RefIdType = RefIdType;
+const createPerformanceTier = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
+      }
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const PerformanceTier = Object.freeze({
+  HIGH: createPerformanceTier("HIGH"),
+  MEDIUM: createPerformanceTier("MEDIUM"),
+  LOW: createPerformanceTier("LOW"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
+      }
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
 class TyracornApp {
   getClass() {
     return "TyracornApp";
@@ -37915,7 +37991,6 @@ classRegistry.World = World;
 class RigidBodyWorld extends World {
   static AMBIENT_LIGHTS = Dut.immutableList(Light.directional(LightColor.AMBIENT_WHITE, Vec3.DOWN));
   static MAX_SHADOW_MAPS = 6;
-  static NUM_CASCADES = 2;
   static CASCADE_SPLIT_LAMBDA = 0.75;
   assetManager;
   gDriver;
@@ -37931,6 +38006,7 @@ class RigidBodyWorld extends World {
   shadowMapSize;
   modelAabbs;
   cumDt = 0;
+  numShadowCascades = 3;
   constructor() {
     super();
   }
@@ -38094,7 +38170,7 @@ class RigidBodyWorld extends World {
         let dir = lookAt.subAndNormalize(pos);
         if (lcmp.isShadow()) {
           let str = lcmp.getShadowMapStrategy();
-          let numBuffers = str.getType().equals(ShadowMapStrategyType.CASCADE)?RigidBodyWorld.NUM_CASCADES:1;
+          let numBuffers = str.getType().equals(ShadowMapStrategyType.CASCADE)?this.numShadowCascades:1;
           let sbs = this.allocateLightShadowBufferIds(sbidx.get(0), numBuffers);
           sbidx.set(0, sbidx.get(0)+numBuffers);
           let smap = null;
@@ -38209,12 +38285,12 @@ class RigidBodyWorld extends World {
     let logNear = FMath.max(near, far*0.001);
     let res = new ArrayList();
     let start = 0;
-    for (let i = 1; i<=RigidBodyWorld.NUM_CASCADES; ++i) {
-      let p = i/RigidBodyWorld.NUM_CASCADES;
+    for (let i = 1; i<=this.numShadowCascades; ++i) {
+      let p = i/this.numShadowCascades;
       let logDist = logNear*FMath.pow(far/logNear, p);
       let uniDist = near+(far-near)*p;
       let dist = RigidBodyWorld.CASCADE_SPLIT_LAMBDA*logDist+(1-RigidBodyWorld.CASCADE_SPLIT_LAMBDA)*uniDist;
-      let end = i==RigidBodyWorld.NUM_CASCADES?1:(dist-near)/(far-near);
+      let end = i==this.numShadowCascades?1:(dist-near)/(far-near);
       res.add(this.calculateFrustumCamera(viewFrustum.slice(start, end), lightDir, worldAabb));
       start = end;
     }
@@ -38295,6 +38371,9 @@ class RigidBodyWorld extends World {
   }
 
   static create(drivers) {
+    let platform = drivers.getDriver("PlatformDriver");
+    let perfTier = platform.gerPerformanceTier();
+    platform.logInfo("Performance Tier: "+perfTier.toString());
     let res = new RigidBodyWorld();
     res.assetManager = drivers.getDriver("AssetManager");
     res.collisionManager = BroadphaseCollisionManager.create(0.005);
@@ -38304,7 +38383,21 @@ class RigidBodyWorld extends World {
     res.solver = SequentialSolver.create(res.timeStep);
     res.gDriver = drivers.getDriver("GraphicsDriver");
     res.audioMixer = drivers.getDriver("AudioDriver").getMixer();
-    res.shadowMapSize = res.gDriver.getProfile().getMaxShadowMapSize()/2;
+    res.shadowMapSize = res.gDriver.getProfile().getMaxShadowMapSize();
+    if (perfTier.equals(PerformanceTier.HIGH)) {
+      res.numShadowCascades = 3;
+    }
+    else if (perfTier.equals(PerformanceTier.MEDIUM)) {
+      res.numShadowCascades = 2;
+    }
+    else if (perfTier.equals(PerformanceTier.LOW)) {
+      res.numShadowCascades = 2;
+      res.shadowMapSize = IMath.min(1024, FMath.trunc(res.shadowMapSize/2));
+    }
+    else {
+      throw new Error("unsupported performance tier: "+perfTier.toString());
+    }
+    platform.logInfo("numShadowCascades =  "+res.numShadowCascades+", shadowMapSize = "+res.shadowMapSize);
     let sbids = new ArrayList();
     for (let i = 1; i<=RigidBodyWorld.MAX_SHADOW_MAPS; ++i) {
       let sbid = ShadowBufferId.of("physicsWorld.shadow."+i);
@@ -38836,115 +38929,558 @@ classRegistry.Scene = Scene;
 // Transslates app specific code
 // -------------------------------------
 
-class CustomLabel extends UiComponent {
-  container;
-  text;
-  posFnc;
-  font;
-  alignment;
-  containerSize;
-  pos;
+class BoxMeshFactory {
+  constructor() {
+  }
+
+  getClass() {
+    return "BoxMeshFactory";
+  }
+
+  static rgbBox() {
+    if (arguments.length===4&&arguments[0] instanceof Rgb&&arguments[1] instanceof Rgb&&arguments[2] instanceof Rgb&&arguments[3] instanceof Rgb) {
+      return BoxMeshFactory.rgbBox_4_Rgb_Rgb_Rgb_Rgb(arguments[0], arguments[1], arguments[2], arguments[3]);
+    }
+    else if (arguments.length===3&& typeof arguments[0]==="number"&& typeof arguments[1]==="number"&& typeof arguments[2]==="number") {
+      return BoxMeshFactory.rgbBox_3_number_number_number(arguments[0], arguments[1], arguments[2]);
+    }
+    else {
+      throw new Error("ambiguous overload");
+    }
+  }
+
+  static rgbBox_4_Rgb_Rgb_Rgb_Rgb(c1, c2, c3, c4) {
+    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.create(Dut.immutableList(VertexAttr.POS3, VertexAttr.RGB), Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b()))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
+    return res;
+  }
+
+  static rgbBox_3_number_number_number(r, g, b) {
+    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.create(Dut.immutableList(VertexAttr.POS3, VertexAttr.RGB), Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(0.5, 0.5, 0.5, r, g, b))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
+    return res;
+  }
+
+  static rgbaBox(c1, c2, c3, c4, a) {
+    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.create(Dut.immutableList(VertexAttr.POS3, VertexAttr.RGBA), Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b(), a))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
+    return res;
+  }
+
+  static fabricBox() {
+    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.fabric(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 1, 0), Vertex.floatValues(0.5, 0.5, -0.5, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, -1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, -1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, 0.5, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, -1, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, -1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 1, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 1, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, 1, 0, 0), Vertex.floatValues(0.5, 0.5, 0.5, 1, 0, 0))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
+    return res;
+  }
+
+  static modelBox() {
+    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, -1, 0, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, -1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, 1, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, 1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, -1, 0, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, -1, 0, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, -0.5, -1, 0, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, -1, 0, 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 1, 0, 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, 1, 0, 0, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, 1, 0, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 1, 0, 0, 1, 1))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
+    return res;
+  }
+
+  static modelSkybox() {
+    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, 1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, 1, 0, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, 1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, 1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, -1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, -1, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, -1, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, -1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, 1, 0, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 1, 0, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, -0.5, 1, 0, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 1, 0, 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, -1, 0, 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, -1, 0, 0, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, -1, 0, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, -1, 0, 0, 1, 1))), Dut.list(UnpackedMeshFace.triangle(0, 2, 1), UnpackedMeshFace.triangle(0, 3, 2), UnpackedMeshFace.triangle(4, 6, 5), UnpackedMeshFace.triangle(4, 7, 6), UnpackedMeshFace.triangle(8, 10, 9), UnpackedMeshFace.triangle(8, 11, 10), UnpackedMeshFace.triangle(12, 14, 13), UnpackedMeshFace.triangle(12, 15, 14), UnpackedMeshFace.triangle(16, 18, 17), UnpackedMeshFace.triangle(16, 19, 18), UnpackedMeshFace.triangle(20, 22, 21), UnpackedMeshFace.triangle(20, 23, 22))).toMesh();
+    return res;
+  }
+
+  static modelBoxDeformed1() {
+    let en = Vec2.create(1, -1).normalize();
+    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(1.0, 0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(1.0, 0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, -1, 0, 1), Vertex.floatValues(1.0, 0.5, -0.5, 0, 0, -1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1, 1, 0), Vertex.floatValues(1.0, 0.5, 0.5, 0, 0, 1, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, 1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, -1, 0, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, -1, 0, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, -0.5, -1, 0, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, -1, 0, 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, en.x(), en.y(), 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, en.x(), en.y(), 0, 0, 0), Vertex.floatValues(1.0, 0.5, -0.5, en.x(), en.y(), 0, 1, 0), Vertex.floatValues(1.0, 0.5, 0.5, en.x(), en.y(), 0, 1, 1))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
+    return res;
+  }
+
+  static modelBoxDeformed2() {
+    let en = Vec2.create(-1, -1).normalize();
+    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(-1.0, 0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(-1.0, 0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1, 0, 0), Vertex.floatValues(-1.0, 0.5, -0.5, 0, 0, -1, 0, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, -1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, 1, 1, 1), Vertex.floatValues(-1.0, 0.5, 0.5, 0, 0, 1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, en.x(), en.y(), 0, 0, 1), Vertex.floatValues(-1.0, 0.5, 0.5, en.x(), en.y(), 0, 1, 1), Vertex.floatValues(-1.0, 0.5, -0.5, en.x(), en.y(), 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, en.x(), en.y(), 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 1, 0, 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, 1, 0, 0, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, 1, 0, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 1, 0, 0, 1, 1))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
+    return res;
+  }
+
+}
+classRegistry.BoxMeshFactory = BoxMeshFactory;
+class PlayUis {
+  static ARROW_UP = UiComponentTrait.of("ARROW_UP");
+  static ARROW_DOWN = UiComponentTrait.of("ARROW_DOWN");
+  static ARROW_LEFT = UiComponentTrait.of("ARROW_LEFT");
+  static ARROW_RIGHT = UiComponentTrait.of("ARROW_RIGHT");
+  static BRAKE = UiComponentTrait.of("BRAKE");
+  static PUNCH = UiComponentTrait.of("PUNCH");
+  static WALK_RUN = UiComponentTrait.of("WALK_RUN");
+  constructor() {
+  }
+
+  getClass() {
+    return "PlayUis";
+  }
+
+  static createUiSizeFnc() {
+    return UiSizeFncs.identity();
+  }
+
+  static createDefaultStyler() {
+    let btnKey = UiComponentStyleKey.plain(UiComponentType.BUTTON);
+    let xsBtnKey = btnKey.plusTrait(UiComponentTrait.XS);
+    let toggleBtnKey = UiComponentStyleKey.plain(UiComponentType.TOGGLE_BUTTON);
+    let xsToggleBtnKey = toggleBtnKey.plusTrait(UiComponentTrait.XS);
+    return DefaultUiStyler.create().setH1Font(FontId.of("kenny-thick-30")).setH2Font(FontId.of("kenny-thick-26")).setH3Font(FontId.of("kenny-thick-24")).setExtraLargeTextFont(FontId.of("kenny-mini-22")).setLargeTextFont(FontId.of("kenny-mini-20")).setMediumTextFont(FontId.of("kenny-mini-18")).setSmallTextFont(FontId.of("kenny-mini-16")).setButtonLabelFont(FontId.of("kenny-mini-18")).setFieldLabelFont(FontId.of("kenny-mini-16")).setFieldValueFont(FontId.of("kenny-mini-16")).setSelectItemTextFont(FontId.of("kenny-mini-18")).setSelectItemHeight(20).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_UP), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-up-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-up-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-up-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_DOWN), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-down-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-down-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-down-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_LEFT), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-left-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-left-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-left-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_RIGHT), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-right-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-right-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-right-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(btnKey.plusTrait(UiComponentTrait.S), btnKey.plusTrait(PlayUis.BRAKE), UiComponentStyle.create())).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.PUNCH), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-punch-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-punch-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-punc-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsToggleBtnKey, toggleBtnKey.plusTrait(PlayUis.WALK_RUN), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.OFF_TEXTURE, TextureId.of("button-walk-up"), UiComponentStylePropertyKey.ON_TEXTURE, TextureId.of("button-run-down")))));
+  }
+
+  static create916Panel() {
+    return Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setClipRegion(false).setRegionFnc((t) => {
+  if (t.aspect()>9/16) {
+    return Rect2.create(t.width()/2-(t.height()*9/16)/2, 0, t.height()*9/16, t.height());
+  }
+  else {
+    return Rect2.create(0, 0, t.width(), t.height());
+  }
+});
+  }
+
+  static createExitButton(action) {
+    return Button.create().addTrait(UiComponentTrait.CROSS).setRegionFnc(UiRegionFncs.rightTop(30, 0, 30, 30)).addOnClickAction(action);
+  }
+
+  static createPauseButton(action) {
+    return Button.create().addTrait(UiComponentTrait.HAMBURGER).setRegionFnc(UiRegionFncs.rightTop(30, 0, 30, 30)).addOnClickAction(action);
+  }
+
+}
+classRegistry.PlayUis = PlayUis;
+class CharacterController extends UiComponent {
+  joystick;
+  runButton;
+  punchButton;
   constructor() {
     super();
   }
 
   getClass() {
-    return "CustomLabel";
+    return "CharacterController";
   }
 
   guardInvariants() {
   }
 
+  getDir() {
+    return this.joystick.getDir();
+  }
+
+  isRun() {
+    return this.runButton.isToggledOn();
+  }
+
+  isPunch() {
+    return this.punchButton.isDown();
+  }
+
   init(container) {
-    this.container = container;
+    this.joystick.init(container);
+    this.runButton.init(container);
+    this.punchButton.init(container);
   }
 
   move(dt) {
+    this.joystick.move(dt);
+    this.runButton.move(dt);
+    this.punchButton.move(dt);
   }
 
   draw(painter) {
-    let color = null;
-    painter.drawText(this.text, this.pos, this.alignment, this.font, color);
+    this.joystick.draw(painter);
+    this.runButton.draw(painter);
+    this.punchButton.draw(painter);
   }
 
   onContainerResize(size) {
-    this.containerSize = size;
-    this.pos = Functions.apply(this.posFnc, size);
+    this.joystick.onContainerResize(size);
+    this.runButton.onContainerResize(size);
+    this.punchButton.onContainerResize(size);
   }
 
-  getText() {
-    return this.text;
+  onTouchStart(id, pos, size) {
+    this.joystick.onTouchStart(id, pos, size);
+    this.runButton.onTouchStart(id, pos, size);
+    this.punchButton.onTouchStart(id, pos, size);
+    return false;
   }
 
-  setText(text) {
-    Guard.notNull(text, "text cannot be null");
-    this.text = text;
-    return this;
+  onTouchMove(id, pos, size) {
+    this.joystick.onTouchMove(id, pos, size);
+    this.runButton.onTouchMove(id, pos, size);
+    this.punchButton.onTouchMove(id, pos, size);
+    return false;
   }
 
-  getPosFnc() {
-    return this.posFnc;
+  onKeyPressed(key) {
+    this.joystick.onKeyPressed(key);
+    this.runButton.onKeyPressed(key);
+    this.punchButton.onKeyPressed(key);
+    return false;
   }
 
-  setPosFnc(posFnc) {
-    Guard.notNull(posFnc, "posFnc cannot be null");
-    this.posFnc = posFnc;
-    this.onContainerResize(this.containerSize);
-    return this;
+  onKeyReleased(key) {
+    this.joystick.onKeyReleased(key);
+    this.runButton.onKeyReleased(key);
+    this.punchButton.onKeyReleased(key);
+    return false;
   }
 
-  getFont() {
-    return this.font;
-  }
-
-  setFont(font) {
-    Guard.notNull(font, "font cannot be null");
-    this.font = font;
-    return this;
-  }
-
-  getAlignment() {
-    return this.alignment;
-  }
-
-  setAlignment(alignment) {
-    Guard.notNull(alignment, "alignment cannot be null");
-    this.alignment = alignment;
-    return this;
+  onTouchEnd(id, pos, size, cancel) {
+    this.joystick.onTouchEnd(id, pos, size, cancel);
+    this.runButton.onTouchEnd(id, pos, size, cancel);
+    this.punchButton.onTouchEnd(id, pos, size, cancel);
+    return false;
   }
 
   toString() {
   }
 
-  static create() {
-    let res = new CustomLabel();
-    res.text = "";
-    res.alignment = TextAlignment.CENTER;
-    res.posFnc = UiPosFncs.center();
-    res.font = FontId.DEFAULT;
-    res.containerSize = Size2.create(1, 1);
-    res.pos = Functions.apply(res.posFnc, res.containerSize);
+  static create(drivers) {
+    Guard.beTrue(drivers.isDriverAvailable("TouchDriver"), "touch driver is not available");
+    let res = new CharacterController();
+    res.joystick = Joystick.create().setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h5 = s.height()*0.05;
+    let h30 = s.height()*0.3;
+    let size = FMath.clamp(h30, 1, s.width()*0.5-1.5*h5);
+    return Rect2.create(h5, s.height()-h5-size, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h20 = s.height()*0.2;
+    let size = FMath.clamp(h20, 1, s.width()*0.5-1.5*h5);
+    return Rect2.create(h2, s.height()-h5-size, size, size);
+  }
+}).setKeyCodeMatchers(KeyCodeMatchers.arrowUpOrW(), KeyCodeMatchers.arrowDownOrS(), KeyCodeMatchers.arrowLeftOrA(), KeyCodeMatchers.arrowRightOrD());
+    res.runButton = ToggleButton.create().addTrait(PlayUis.WALK_RUN).setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h5 = s.height()*0.05;
+    let h7 = s.height()*0.07;
+    let h15 = s.height()*0.15;
+    let h20 = s.height()*0.2;
+    let punchSize = FMath.clamp(h20, 1, s.width()*0.25-h5);
+    let size = FMath.clamp(h15, 1, s.width()*0.25-h7);
+    return Rect2.create(s.width()-punchSize-2*h5-size, s.height()-h5-size, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h7 = s.height()*0.07;
+    let h15 = s.height()*0.15;
+    let h20 = s.height()*0.2;
+    let punchSize = FMath.clamp(h20, 1, s.width()*0.25-h5);
+    let size = FMath.clamp(h15, 1, s.width()*0.25-h7);
+    return Rect2.create(s.width()-punchSize-2*h2-size, s.height()-h5-size, size, size);
+  }
+}).setKeyCodeMatcher(KeyCodeMatchers.shift());
+    res.punchButton = Button.create().addTrait(PlayUis.PUNCH).setRegionFnc(UiRegionFncs.rightBottom(200, 220, 150, 150)).setRegionFnc((s) => {
+  if (s.width()>s.height()) {
+    let h5 = s.height()*0.05;
+    let h20 = s.height()*0.2;
+    let size = FMath.clamp(h20, 1, s.width()*0.25-h5);
+    return Rect2.create(s.width()-h5-size, s.height()-h5-size, size, size);
+  }
+  else {
+    let h2 = s.height()*0.02;
+    let h5 = s.height()*0.05;
+    let h20 = s.height()*0.2;
+    let size = FMath.clamp(h20, 1, s.width()*0.25-h5);
+    return Rect2.create(s.width()-h2-size, s.height()-h5-size, size, size);
+  }
+}).setKeyCodeMatcher(KeyCodeMatchers.control());
     res.guardInvariants();
     return res;
   }
 
 }
-classRegistry.CustomLabel = CustomLabel;
-class BasicApp13 extends TyracornScreen {
+classRegistry.CharacterController = CharacterController;
+class HumanCharacterBehavior extends Behavior {
+  static JOYSTICK_SENSITIVITY = 1e-5;
+  static IDLE = MeshAnimationKey.of("idle");
+  static WALK = MeshAnimationKey.of("walk");
+  static RUN = MeshAnimationKey.of("jog-forward");
+  cameraId;
+  respawnPos = Vec3.create(0, 1, 0);
+  fallLimit = -20;
+  transform;
+  model;
+  rigidBody;
+  groundedCollider;
+  animationPlayer;
+  grounded = false;
+  walkForce = 16;
+  runForce = 45;
+  airForce = 5;
+  groundedMaxYDiff = 0.3;
+  groundFriction = 10;
+  airFriction = 3;
+  turnSpeed = 3*FMath.PI;
+  turn = 0;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "HumanCharacterBehavior";
+  }
+
+  guardInvariants() {
+  }
+
+  init() {
+    this.transform = this.actor().getComponent("TransformComponent");
+    this.model = this.actor().getComponent("ModelComponent");
+    this.rigidBody = this.actor().getComponent("RigidBodyComponent");
+    this.groundedCollider = this.actor().getComponentByKey("ColliderComponent", ComponentKey.BODY_COLLIDER);
+  }
+
+  move(dt, inputs) {
+    if (this.transform.getPos().y()<this.fallLimit) {
+      this.transform.setPos(this.respawnPos);
+      this.rigidBody.setVelocity(Vec3.ZERO);
+      this.rigidBody.setAngularVelocity(Vec3.ZERO);
+    }
+    this.updateGrounded();
+    let friction = this.grounded?this.groundFriction:this.airFriction;
+    this.rigidBody.applyForce(this.transform.getPos(), Vec3.create(-friction*this.rigidBody.getMass()*this.rigidBody.getVelocity().x(), 0, -friction*this.rigidBody.getMass()*this.rigidBody.getVelocity().z()));
+    let dir = inputs.getVec2("dir", Vec2.ZERO);
+    let run = inputs.getBoolean("run", false);
+    if (dir.mag()<HumanCharacterBehavior.JOYSTICK_SENSITIVITY) {
+      this.animationPlayer.play(HumanCharacterBehavior.IDLE, MeshAnimationPlayConfig.PLAY);
+    }
+    else {
+      this.animationPlayer.play(run?HumanCharacterBehavior.RUN:HumanCharacterBehavior.WALK, MeshAnimationPlayConfig.PLAY);
+      let ndir = dir.normalize();
+      let camFwd = this.getCameraForward();
+      let wx = camFwd.x()*ndir.y()-camFwd.z()*ndir.x();
+      let wz = camFwd.z()*ndir.y()+camFwd.x()*ndir.x();
+      let force = this.grounded?(run?this.runForce:this.walkForce):this.airForce;
+      this.rigidBody.applyForce(this.transform.getPos(), Vec3.create(wx, 0, wz).scale(force*this.rigidBody.getMass()));
+      this.updateTurn(FMath.atan2(-wx, -wz), dt);
+    }
+    let step = this.animationPlayer.move(dt);
+    this.model.setInterpolation(step.getInterpolation()).setPose(step.getPose());
+    this.transform.setRot(Quaternion.rotY(this.turn));
+    if (this.grounded&&step.getKey().equals(HumanCharacterBehavior.IDLE)) {
+      this.rigidBody.setVelocity(Vec3.create(0, FMath.min(0, this.rigidBody.getVelocity().y()), 0));
+      this.rigidBody.setAngularVelocity(Vec3.ZERO);
+    }
+  }
+
+  getCameraForward() {
+    if (this.cameraId==null||!this.world().actors().exists(this.cameraId)) {
+      return Vec3.create(0, 0, -1);
+    }
+    let camPos = this.world().actors().get(this.cameraId).getComponent("TransformComponent").getPos();
+    let pos = this.transform.getPos();
+    let dx = pos.x()-camPos.x();
+    let dz = pos.z()-camPos.z();
+    let mag = FMath.sqrt(dx*dx+dz*dz);
+    if (mag<1e-3) {
+      return Vec3.create(0, 0, -1);
+    }
+    return Vec3.create(dx/mag, 0, dz/mag);
+  }
+
+  setCameraId(cameraId) {
+    this.cameraId = cameraId;
+    return this;
+  }
+
+  setRespawnPos(respawnPos) {
+    Guard.notNull(respawnPos, "respawnPos cannot be null");
+    this.respawnPos = respawnPos;
+    return this;
+  }
+
+  updateTurn(targetTurn, dt) {
+    let diff = targetTurn-this.turn;
+    while (diff>FMath.PI) {
+      diff = diff-2*FMath.PI;
+    }
+    while (diff<-FMath.PI) {
+      diff = diff+2*FMath.PI;
+    }
+    let maxdTurn = dt*this.turnSpeed;
+    if (FMath.abs(diff)<=maxdTurn) {
+      this.turn = targetTurn;
+    }
+    else {
+      this.turn = this.turn+FMath.signum(diff)*maxdTurn;
+    }
+    if (this.turn>FMath.PI) {
+      this.turn = this.turn-2*FMath.PI;
+    }
+    if (this.turn<-FMath.PI) {
+      this.turn = this.turn+2*FMath.PI;
+    }
+  }
+
+  updateGrounded() {
+    let pos = this.transform.getPos();
+    let bestGroundY = pos.y()+2;
+    let contacts = this.world().collisions().getColliderContacts(this.groundedCollider);
+    for (let cont of contacts) {
+      if (cont.getColliderB().getLayer().equals(CollisionLayer.WORLD)) {
+        for (let cp of cont.getContactPoints()) {
+          if (cp.getPosA().y()<bestGroundY) {
+            bestGroundY = cp.getPosA().y();
+          }
+        }
+      }
+    }
+    this.grounded = bestGroundY<pos.y()+this.groundedMaxYDiff;
+  }
+
+  static create(key, animations) {
+    let res = new HumanCharacterBehavior(key);
+    res.animationPlayer = MeshAnimationPlayer.create(animations, HumanCharacterBehavior.IDLE);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.HumanCharacterBehavior = HumanCharacterBehavior;
+class ThirdPersonCameraBehavior extends Behavior {
+  static LOCAL_FWD = Vec3.create(0, 0, -1);
+  targetId;
+  distance = 5.5;
+  height = 2.6;
+  lookAtHeight = 1.4;
+  followSpeed = 2.5;
+  followFullSpeed = 2;
+  posSmoothing = 10;
+  transform;
+  yaw = 0;
+  focus = null;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "ThirdPersonCameraBehavior";
+  }
+
+  guardInvariants() {
+  }
+
+  init() {
+    this.transform = this.actor().getComponent("TransformComponent");
+  }
+
+  lateMove(dt, inputs) {
+    if (!this.world().actors().exists(this.targetId)) {
+      return ;
+    }
+    let target = this.world().actors().get(this.targetId);
+    let targetTc = target.getComponent("TransformComponent");
+    let targetPos = targetTc.getPos();
+    let fwd = targetTc.toGlobalRot(ThirdPersonCameraBehavior.LOCAL_FWD);
+    let heading = FMath.atan2(-fwd.x(), -fwd.z());
+    if (this.focus==null) {
+      this.focus = targetPos;
+      this.yaw = heading;
+    }
+    else {
+      this.focus = this.focus.interpolate(targetPos, 1-FMath.pow(FMath.E, -this.posSmoothing*dt));
+      let speed = 0;
+      let rb = target.getComponentNonStrict("RigidBodyComponent");
+      if (rb!=null) {
+        let vel = rb.getVelocity();
+        speed = FMath.sqrt(vel.x()*vel.x()+vel.z()*vel.z());
+      }
+      let speedFactor = FMath.clamp(speed/this.followFullSpeed, 0, 1);
+      let diff = this.wrapAngle(heading-this.yaw);
+      this.yaw = this.wrapAngle(this.yaw+this.followSpeed*FMath.sin(diff)*speedFactor*dt);
+    }
+    let pos = Vec3.create(this.focus.x()+FMath.sin(this.yaw)*this.distance, this.focus.y()+this.height, this.focus.z()+FMath.cos(this.yaw)*this.distance);
+    let lookAt = Vec3.create(this.focus.x(), this.focus.y()+this.lookAtHeight, this.focus.z());
+    this.transform.lookAt(pos, lookAt, Vec3.create(0, 1, 0));
+  }
+
+  getYaw() {
+    return this.yaw;
+  }
+
+  setDistance(distance) {
+    this.distance = distance;
+    return this;
+  }
+
+  setHeight(height) {
+    this.height = height;
+    return this;
+  }
+
+  setFollowSpeed(followSpeed) {
+    this.followSpeed = followSpeed;
+    return this;
+  }
+
+  wrapAngle(a) {
+    let res = a;
+    while (res>FMath.PI) {
+      res = res-2*FMath.PI;
+    }
+    while (res<-FMath.PI) {
+      res = res+2*FMath.PI;
+    }
+    return res;
+  }
+
+  static create(key, targetId) {
+    let res = new ThirdPersonCameraBehavior(key);
+    res.targetId = targetId;
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.ThirdPersonCameraBehavior = ThirdPersonCameraBehavior;
+class WorldApp01 extends TyracornScreen {
+  static WORLD_HALF_SIZE = 250;
+  static NUM_SHAPES = 400;
+  static NUM_HILLS = 30;
+  static WALL_HEIGHT = 4;
+  static FREE_RADIUS = 8;
+  static FOG_COLOR = Rgb.create(0.54, 0.62, 0.68);
   time = 0;
+  world;
+  worldComponent;
+  fogMode = 0;
+  inputs = InputCache.create();
   ui;
+  controller;
+  paused = false;
   constructor() {
     super();
   }
 
   getClass() {
-    return "BasicApp13";
+    return "WorldApp01";
   }
 
   move(drivers, screenManager, dt) {
     this.time = this.time+dt;
     let gDriver = drivers.getDriver("GraphicsDriver");
+    if (this.paused&&this.ui.getNumLayers()==1) {
+      this.ui.pushLayer();
+      this.ui.addComponent(Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setRegionFnc(UiRegionFncs.full()));
+      let menuPanel = Panel.create().setRegionFnc(UiRegionFncs.center(250, 250));
+      this.ui.addComponent(menuPanel);
+      menuPanel.addComponent(Label.create().addTrait(UiComponentTrait.H1).setAlignment(TextAlignment.CENTER_TOP).setPosFnc(UiPosFncs.centerTop(40)).setText("Pause"));
+      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(100, 150, 30)).setText("Resume").addOnClickAction((evtSource) => {
+  this.paused = false;
+  this.ui.popLayer();
+}));
+      if (drivers.getPlatform().isExitable()) {
+        menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(150, 150, 30)).setText("Exit").addOnClickAction(UiEventActions.exitApp(screenManager)));
+      }
+    }
     gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
+    if (!this.paused) {
+      this.inputs.put("dir", this.controller.getDir());
+      this.inputs.put("run", this.controller.isRun());
+      this.world.move(dt, this.inputs);
+    }
+    this.world.render(RenderRequest.NORMAL);
+    gDriver.clearBuffers(BufferId.DEPTH);
     let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
     this.ui.move(dt);
     uiRenderer.render(this.ui);
@@ -38952,93 +39488,242 @@ class BasicApp13 extends TyracornScreen {
   }
 
   load(drivers, screenManager, properties) {
-    let res = new ArrayList();
     let assets = drivers.getDriver("AssetManager");
-    res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
-    res.add(assets.resolveAsync(Path.of("asset:packages/fonts-extra")));
-    return res;
+    return Dut.list(assets.resolveAsync(Path.of("asset:packages/ui")), assets.resolveAsync(Path.of("asset:packages/primitives.tap")), assets.resolveAsync(Path.of("asset:packages/skybox.tap")), assets.resolveAsync(Path.of("asset:packages/characters/base-human.tap")));
   }
 
   init(drivers, screenManager, properties) {
-    this.ui = StretchUi.create(UiSizeFncs.landscapePortrait(UiSizeFncs.constantHeight(500), UiSizeFncs.constantWidth(300)));
     let assets = drivers.getDriver("AssetManager");
-    let sizes = Dut.immutableList(12, 14, 16, 20, 24, 32, 48, 64, 72, 80);
-    Fonts.prepareScaledFonts(assets, Dut.copySet(sizes));
-    const fontIdBasess = Dut.immutableList("rubik-regular-", "rubik-bold-", "nobile-regular-", "kenny-blocks-", "kenny-future-", "kenny-future-square-", "kenny-bold-", "kenny-space-", "kenny-mini-", "kenny-thick-");
-    const label = CustomLabel.create().setText("Tyracorn").setFont(FontId.of("rubik-regular-32")).setPosFnc(UiPosFncs.center()).setAlignment(TextAlignment.CENTER);
-    const fontLabel = Label.create().setText("rubik-regular-32").setPosFnc(UiPosFncs.center(0, 160)).setAlignment(TextAlignment.CENTER_TOP);
-    let fontAct = (evtSource) => {
-      let oldFontId = label.getFont().id();
-      let oldSize = this.getFontSize(oldFontId);
-      let oldFontIdBase = this.getFontBase(oldFontId)+"-";
-      let newIdx = fontIdBasess.indexOf(oldFontIdBase)+1;
-      if (newIdx>=fontIdBasess.size()) {
-        newIdx = 0;
-      }
-      label.setFont(FontId.of(fontIdBasess.get(newIdx)+oldSize));
-      fontLabel.setText(fontIdBasess.get(newIdx)+oldSize);
-    };
-    const alignemnts = Dut.immutableList(TextAlignment.LEFT_TOP, TextAlignment.CENTER_TOP, TextAlignment.RIGHT_TOP, TextAlignment.LEFT_CENTER, TextAlignment.CENTER, TextAlignment.RIGHT_CENTER, TextAlignment.LEFT_BASE, TextAlignment.CENTER_BASE, TextAlignment.RIGHT_BASE, TextAlignment.LEFT_BOTTOM, TextAlignment.CENTER_BOTTOM, TextAlignment.RIGHT_BOTTOM);
-    let alignAct = (evtSource) => {
-      let idx = alignemnts.indexOf(label.getAlignment())+1;
-      if (idx>=alignemnts.size()) {
-        idx = 0;
-      }
-      label.setAlignment(alignemnts.get(idx));
-    };
-    const texts = Dut.immutableList("Tyracorn", "Hello World!!!", "I love you");
-    let textAct = (evtSource) => {
-      let idx = texts.indexOf(label.getText())+1;
-      if (idx>=texts.size()) {
-        idx = 0;
-      }
-      label.setText(texts.get(idx));
-    };
-    let sizeAct = (evtSource) => {
-      let oldFontId = label.getFont().id();
-      let oldSize = this.getFontSize(oldFontId);
-      let oldFontIdBase = this.getFontBase(oldFontId)+"-";
-      let newIdx = sizes.indexOf(oldSize)+1;
-      if (newIdx>=sizes.size()) {
-        newIdx = 0;
-      }
-      label.setFont(FontId.of(oldFontIdBase+sizes.get(newIdx)));
-      fontLabel.setText(oldFontIdBase+sizes.get(newIdx));
-    };
-    this.ui.addComponent(Panel.create().setRegionFnc(UiRegionFncs.center(5, 5)));
-    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(-130, 80, 120, 30)).setText("Font").addOnClickAction(fontAct));
-    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(10, 80, 120, 30)).setText("Alignment").addOnClickAction(alignAct));
-    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(-130, 120, 120, 30)).setText("Text").addOnClickAction(textAct));
-    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(10, 120, 120, 30)).setText("Size").addOnClickAction(sizeAct));
-    this.ui.addComponent(label);
-    this.ui.addComponent(fontLabel);
-    if (drivers.getPlatform().isExitable()) {
-      this.ui.addComponent(PlayUis.createExitButton(UiEventActions.exitApp(screenManager)));
+    Fonts.prepareScaledFonts(assets, Dut.set(10, 12, 14, 16, 18, 20, 22, 24, 26, 30));
+    assets.put(MaterialId.of("world.ground"), Material.fromColors(Rgb.create(0.10, 0.14, 0.08), Rgb.create(0.30, 0.42, 0.22), Rgb.gray(0.05), 4));
+    assets.put(MaterialId.of("world.hill-0"), Material.fromColors(Rgb.create(0.09, 0.13, 0.07), Rgb.create(0.27, 0.40, 0.20), Rgb.gray(0.05), 4));
+    assets.put(MaterialId.of("world.hill-1"), Material.fromColors(Rgb.create(0.11, 0.13, 0.07), Rgb.create(0.36, 0.42, 0.22), Rgb.gray(0.05), 4));
+    assets.put(MaterialId.of("world.hill-2"), Material.fromColors(Rgb.create(0.10, 0.11, 0.09), Rgb.create(0.33, 0.36, 0.30), Rgb.gray(0.05), 4));
+    assets.put(MaterialId.of("world.wall"), Material.fromColors(Rgb.gray(0.15), Rgb.gray(0.45), Rgb.gray(0.1), 8));
+    assets.put(MaterialId.of("world.brass"), Material.BRASS);
+    assets.put(MaterialId.of("world.bronze"), Material.BRONZE);
+    assets.put(MaterialId.of("world.chrome"), Material.CHROME);
+    assets.put(MaterialId.of("world.copper"), Material.COPPER);
+    assets.put(MaterialId.of("world.gold"), Material.GOLD);
+    assets.put(MaterialId.of("world.silver"), Material.SILVER);
+    assets.put(MaterialId.of("world.plastic"), Material.WHITE_PLASTIC);
+    let shapeMaterials = Dut.list(MaterialId.of("world.brass"), MaterialId.of("world.bronze"), MaterialId.of("world.chrome"), MaterialId.of("world.copper"), MaterialId.of("world.gold"), MaterialId.of("world.silver"), MaterialId.of("world.plastic"));
+    let boxMeshId = MeshId.of("world.box");
+    assets.put(boxMeshId, BoxMeshFactory.modelBox());
+    let sphereMeshId = assets.get("Model", ModelId.of("sphere")).getParts().get(0).getMesh();
+    let groundModelId = ModelId.of("world.ground");
+    assets.put(groundModelId, Model.simple(boxMeshId, MaterialId.of("world.ground")));
+    let wallModelId = ModelId.of("world.wall");
+    assets.put(wallModelId, Model.simple(boxMeshId, MaterialId.of("world.wall")));
+    for (let i = 0; i<shapeMaterials.size(); ++i) {
+      assets.put(ModelId.of("world.box-"+i), Model.simple(boxMeshId, shapeMaterials.get(i)));
+      assets.put(ModelId.of("world.sphere-"+i), Model.simple(sphereMeshId, shapeMaterials.get(i)));
     }
+    let wallColMatId = PhysicalMaterialId.of("world.wall");
+    assets.put(wallColMatId, PhysicalMaterial.simple(0.3, 1.8, 1.8));
+    let charColMatId = PhysicalMaterialId.of("world.character");
+    assets.put(charColMatId, PhysicalMaterial.create(0, PhysicalMaterialCombineType.MIN, 0, 0, PhysicalMaterialCombineType.MIN));
+    let hills = new ArrayList();
+    let hillHulls = new ArrayList();
+    let hillRots = new ArrayList();
+    while (hills.size()<WorldApp01.NUM_HILLS) {
+      let r = Randoms.nextFloat(12, 35);
+      let x = Randoms.nextFloat(-WorldApp01.WORLD_HALF_SIZE+r+10, WorldApp01.WORLD_HALF_SIZE-r-10);
+      let z = Randoms.nextFloat(-WorldApp01.WORLD_HALF_SIZE+r+10, WorldApp01.WORLD_HALF_SIZE-r-10);
+      if (x*x+z*z<(r+WorldApp01.FREE_RADIUS)*(r+WorldApp01.FREE_RADIUS)) {
+        continue;
+      }
+      let h = r*Randoms.nextFloat(0.12, 0.28);
+      let idx = hills.size();
+      let name = "hill-"+idx;
+      let hull = WorldApp01.hillHull(r, h, 5, 14);
+      let hillMeshId = MeshId.of("world."+name);
+      assets.put(hillMeshId, WorldApp01.createConvexMesh(hull));
+      assets.put(ModelId.of("world."+name), Model.simple(hillMeshId, MaterialId.of("world.hill-"+(idx%3))));
+      hills.add(Vec3.create(x, z, r));
+      hillHulls.add(hull);
+      hillRots.add(Randoms.nextFloat(0, FMath.PI*2));
+    }
+    this.world = RigidBodyWorld.create(drivers);
+    this.worldComponent = WorldComponent.create(ComponentKey.WORLD).setGravity(Vec3.create(0, -9.81, 0)).setDrag(0.5).setAngularDrag(0.5).setBoundary(Aabb3.create(-WorldApp01.WORLD_HALF_SIZE-50, -50, -WorldApp01.WORLD_HALF_SIZE-50, WorldApp01.WORLD_HALF_SIZE+50, 100, WorldApp01.WORLD_HALF_SIZE+50));
+    this.applyFogMode();
+    let worldActor = Actor.create("world").setName("world").addComponent(this.worldComponent);
+    this.world.actors().add(ActorId.ROOT, worldActor);
+    let skybox = Actor.create("skybox").setName("skybox").addComponent(TransformComponent.create(ComponentKey.TRANSFORM)).addComponent(SkyboxComponent.create(ComponentKey.SKYBOX).setModelId(ModelId.of("skybox-1")).setTransform(Mat44.scale(300, 300, 300))).addComponent(AutoRotateComponent.create(ComponentKey.AUTO_ROTATE).setAngularVelocity(Vec3.create(0, 0.02, 0)));
+    this.world.actors().add(ActorId.ROOT, skybox);
+    let ground = Actor.create("ground").setName("ground").addComponent(TransformComponent.create(ComponentKey.TRANSFORM)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.trans(0, -0.5, 0).mul(Mat44.scale(WorldApp01.WORLD_HALF_SIZE*2, 1, WorldApp01.WORLD_HALF_SIZE*2)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(WorldApp01.WORLD_HALF_SIZE*2, 2, WorldApp01.WORLD_HALF_SIZE*2)).setPos(Vec3.create(0, -1, 0)).setMaterialId(wallColMatId));
+    this.world.actors().add(ActorId.ROOT, ground);
+    let wallLen = WorldApp01.WORLD_HALF_SIZE*2+2;
+    this.world.actors().add(ActorId.ROOT, this.createStaticShape("wall-north", wallModelId, ColliderShape.BOX, Vec3.create(0, WorldApp01.WALL_HEIGHT/2, -WorldApp01.WORLD_HALF_SIZE-0.5), 0, Vec3.create(wallLen, WorldApp01.WALL_HEIGHT, 1), wallColMatId));
+    this.world.actors().add(ActorId.ROOT, this.createStaticShape("wall-south", wallModelId, ColliderShape.BOX, Vec3.create(0, WorldApp01.WALL_HEIGHT/2, WorldApp01.WORLD_HALF_SIZE+0.5), 0, Vec3.create(wallLen, WorldApp01.WALL_HEIGHT, 1), wallColMatId));
+    this.world.actors().add(ActorId.ROOT, this.createStaticShape("wall-west", wallModelId, ColliderShape.BOX, Vec3.create(-WorldApp01.WORLD_HALF_SIZE-0.5, WorldApp01.WALL_HEIGHT/2, 0), 0, Vec3.create(1, WorldApp01.WALL_HEIGHT, wallLen), wallColMatId));
+    this.world.actors().add(ActorId.ROOT, this.createStaticShape("wall-east", wallModelId, ColliderShape.BOX, Vec3.create(WorldApp01.WORLD_HALF_SIZE+0.5, WorldApp01.WALL_HEIGHT/2, 0), 0, Vec3.create(1, WorldApp01.WALL_HEIGHT, wallLen), wallColMatId));
+    for (let i = 0; i<hills.size(); ++i) {
+      let hill = hills.get(i);
+      let name = "hill-"+i;
+      this.world.actors().add(ActorId.ROOT, this.createConvexShape(name, ModelId.of("world."+name), hillHulls.get(i), Vec3.create(hill.x(), -0.15, hill.y()), hillRots.get(i), wallColMatId));
+    }
+    let placed = 0;
+    while (placed<WorldApp01.NUM_SHAPES) {
+      let x = Randoms.nextFloat(-WorldApp01.WORLD_HALF_SIZE+5, WorldApp01.WORLD_HALF_SIZE-5);
+      let z = Randoms.nextFloat(-WorldApp01.WORLD_HALF_SIZE+5, WorldApp01.WORLD_HALF_SIZE-5);
+      if (x*x+z*z<WorldApp01.FREE_RADIUS*WorldApp01.FREE_RADIUS) {
+        continue;
+      }
+      if (this.isInsideHill(hills, x, z, 3)) {
+        continue;
+      }
+      let matIdx = FMath.trunc(Randoms.nextFloat(0, shapeMaterials.size()-0.001));
+      let rotY = Randoms.nextFloat(0, FMath.PI*2);
+      let kind = Randoms.nextFloat(0, 1);
+      let id = "shape-"+placed;
+      if (kind<0.45) {
+        let sx = Randoms.nextFloat(1, 6);
+        let sy = Randoms.nextFloat(1, 5);
+        let sz = Randoms.nextFloat(1, 6);
+        this.world.actors().add(ActorId.ROOT, this.createStaticShape(id, ModelId.of("world.box-"+matIdx), ColliderShape.BOX, Vec3.create(x, sy/2, z), rotY, Vec3.create(sx, sy, sz), wallColMatId));
+      }
+      else if (kind<0.75) {
+        let s = Randoms.nextFloat(0.8, 2.5);
+        let h = Randoms.nextFloat(6, 18);
+        this.world.actors().add(ActorId.ROOT, this.createStaticShape(id, ModelId.of("world.box-"+matIdx), ColliderShape.BOX, Vec3.create(x, h/2, z), rotY, Vec3.create(s, h, s), wallColMatId));
+      }
+      else {
+        let r = Randoms.nextFloat(0.8, 4);
+        this.world.actors().add(ActorId.ROOT, this.createStaticShape(id, ModelId.of("world.sphere-"+matIdx), ColliderShape.SPHERE, Vec3.create(x, r*0.6, z), rotY, Vec3.create(r, r, r), wallColMatId));
+      }
+      ++placed;
+    }
+    let light = Actor.create("light").setName("light").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(10, 25, 15), Vec3.create(0, 0, 0), Vec3.create(1, 0, 0))).addComponent(LightComponent.create(ComponentKey.LIGHT_1).setType(LightType.DIRECTIONAL).setShadow(true).setShadowMapStrategy(ShadowMapStrategy.createCascade()).setAmbient(Rgb.gray(0.45)).setDiffuse(Rgb.gray(0.6)).setSpecular(Rgb.WHITE));
+    this.world.actors().add(ActorId.ROOT, light);
+    let camera = Actor.create("camera").setName("camera").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(0, 5, 7), Vec3.create(0.0, 1.0, 0.0), Vec3.create(0, 1, 0))).addComponent(CameraComponent.create(ComponentKey.CAMERA).setPersp(FMath.toRadians(60), 1, 0.3, 150.0)).addComponent(CameraFovyComponent.create(ComponentKey.CAMERA_FOVY)).addComponent(ThirdPersonCameraBehavior.create(ComponentKey.CAMERA_CONTROLLER, ActorId.of("character")).setDistance(5.5).setHeight(2.6).setFollowSpeed(2.5));
+    this.world.actors().add(ActorId.ROOT, camera);
+    let animations = assets.get("MeshAnimationCollection", MeshAnimationCollectionId.of("base-human"));
+    let characterModel = assets.get("Model", ModelId.of("base-human"));
+    let character = Actor.create("character").setName("character").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 0.5, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(ModelId.of("base-human")).setTransform(Mat44.rotY(FMath.PI)).setPose(characterModel.getArmature().getBasePose())).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setMass(70).setRotationLock(true).setKinematic(false)).addComponent(ColliderComponent.create(ComponentKey.BODY_COLLIDER).setLayer(CollisionLayer.OBJECT).setPos(Vec3.create(0, 0.9, 0)).setShape(ColliderShape.CAPSULE).setRadius(0.35).setHeight(1.8).setMaterialId(charColMatId)).addComponent(HumanCharacterBehavior.create(ComponentKey.random(), animations).setCameraId(ActorId.of("camera")).setRespawnPos(Vec3.create(0, 1, 0)));
+    this.world.actors().add(ActorId.ROOT, character);
+    this.ui = StretchUi.create(PlayUis.createUiSizeFnc()).setStyler(PlayUis.createDefaultStyler());
+    let fogBtn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.leftTop(10, 10, 180, 30)).setText(this.getFogModeName());
+    fogBtn.addOnClickAction((evtSource) => {
+  this.fogMode = (this.fogMode+1)%4;
+  this.applyFogMode();
+  fogBtn.setText(this.getFogModeName());
+});
+    this.ui.addComponent(fogBtn);
+    this.controller = CharacterController.create(drivers);
+    this.ui.addComponent(this.controller);
+    this.ui.addComponent(PlayUis.createPauseButton((evt) => {
+  this.paused = true;
+}));
     this.ui.subscribe(drivers);
+    let dlist = InputCacheDisplayListener.create(this.inputs);
+    screenManager.addLeaveAction(UiActions.removeDisplayListener(drivers, dlist));
+    drivers.getDriver("DisplayDriver").addDisplayistener(dlist);
+  }
+
+  pause(drivers) {
+    this.paused = true;
   }
 
   leave(drivers) {
     this.ui.unsubscribe(drivers);
+    this.world.destroy(drivers);
   }
 
-  getFontBase(fontName) {
-    let parts = fontName.split("-");
-    let res = parts[0];
-    for (let i = 1; i<parts.length-1; ++i) {
-      res = res+"-"+parts[i];
+  applyFogMode() {
+    if (this.fogMode==0) {
+      this.worldComponent.setFog(Fog.linear(WorldApp01.FOG_COLOR, 10, 110));
     }
-    return res;
+    else if (this.fogMode==1) {
+      this.worldComponent.setFog(Fog.exponential(WorldApp01.FOG_COLOR, 5, 0.03));
+    }
+    else if (this.fogMode==2) {
+      this.worldComponent.setFog(Fog.exponentialSquared(WorldApp01.FOG_COLOR, 0, 0.02));
+    }
+    else {
+      this.worldComponent.setFog(null);
+    }
   }
 
-  getFontSize(fontName) {
-    let parts = fontName.split("-");
-    let resStr = parts[parts.length-1];
-    return Integer.parseInt(resStr);
+  getFogModeName() {
+    if (this.fogMode==0) {
+      return "Fog: Linear";
+    }
+    else if (this.fogMode==1) {
+      return "Fog: Exponential";
+    }
+    else if (this.fogMode==2) {
+      return "Fog: Exp Squared";
+    }
+    else {
+      return "Fog: Off";
+    }
+  }
+
+  createStaticShape(id, modelId, shape, pos, rotY, size, materialId) {
+    let collider = ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(shape).setMaterialId(materialId);
+    if (shape.equals(ColliderShape.SPHERE)) {
+      collider.setRadius(size.x());
+    }
+    else {
+      collider.setSize(size);
+    }
+    return Actor.create(id).setName(id).addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(pos).rotate(rotY, Vec3.create(0, 1, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(modelId).setTransform(Mat44.scale(size.x(), size.y(), size.z()))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(collider);
+  }
+
+  createConvexShape(id, modelId, hull, pos, rotY, materialId) {
+    return Actor.create(id).setName(id).addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(pos).rotate(rotY, Vec3.create(0, 1, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(modelId)).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.CONVEX).setConvexHull(hull).setMaterialId(materialId));
+  }
+
+  isInsideHill(hills, x, z, padding) {
+    for (let hill of hills) {
+      let dx = x-hill.x();
+      let dz = z-hill.y();
+      let r = hill.z()+padding;
+      if (dx*dx+dz*dz<r*r) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static hillHull(r, h, rings, segs) {
+    let points = new ArrayList();
+    points.add(Vec3.create(0, h, 0));
+    for (let i = 1; i<=rings; ++i) {
+      let k = i/rings;
+      let base = i==rings;
+      let rr = r*k;
+      let y = base?0:h*(1-k*k);
+      let offset = (i%2)*0.5;
+      for (let j = 0; j<segs; ++j) {
+        let a = 2*FMath.PI*(j+offset)/segs;
+        points.add(Vec3.create(rr*FMath.cos(a), y, rr*FMath.sin(a)));
+      }
+    }
+    return ConvexHull.create(points);
+  }
+
+  static createConvexMesh(hull) {
+    let vertices = new ArrayList();
+    let faces = new ArrayList();
+    for (let i = 0; i<hull.getFaces().size(); ++i) {
+      let face = hull.getFaces().get(i);
+      let n = hull.getFaceNormals().get(i);
+      let start = vertices.size();
+      for (let idx of face.getIndices()) {
+        let v = hull.getVertices().get(idx);
+        vertices.add(Vertex.floatValues(v.x(), v.y(), v.z(), n.x(), n.y(), n.z(), 0, 0));
+      }
+      for (let j = 1; j<face.getNumIndices()-1; ++j) {
+        faces.add(UnpackedMeshFace.triangle(start, start+j, start+j+1));
+      }
+    }
+    return UnpackedMesh.singleFrame(UnpackedMeshFrame.model(vertices), faces).toMesh();
   }
 
 }
-classRegistry.BasicApp13 = BasicApp13;
+classRegistry.WorldApp01 = WorldApp01;
 
 
 // -------------------------------------
@@ -39423,7 +40108,7 @@ async function main() {
     drivers = new DriverProvider();
     resizeCanvas();
     drivers.getDriver("GraphicsDriver").init();
-    tyracornApp = TyracornScreenApp.create(BasicLoadingScreen.simpleTap("asset:packages/images.tap", "loading"), new BasicApp13());
+    tyracornApp = TyracornScreenApp.create(BasicLoadingScreen.simpleTap("asset:packages/images.tap", "loading"), new WorldApp01());
 
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('mousemove', handleMouseMove);
