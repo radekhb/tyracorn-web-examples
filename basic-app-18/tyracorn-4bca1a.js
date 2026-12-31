@@ -37915,7 +37915,7 @@ classRegistry.World = World;
 class RigidBodyWorld extends World {
   static AMBIENT_LIGHTS = Dut.immutableList(Light.directional(LightColor.AMBIENT_WHITE, Vec3.DOWN));
   static MAX_SHADOW_MAPS = 6;
-  static NUM_CASCADES = 3;
+  static NUM_CASCADES = 2;
   static CASCADE_SPLIT_LAMBDA = 0.75;
   assetManager;
   gDriver;
@@ -38304,7 +38304,7 @@ class RigidBodyWorld extends World {
     res.solver = SequentialSolver.create(res.timeStep);
     res.gDriver = drivers.getDriver("GraphicsDriver");
     res.audioMixer = drivers.getDriver("AudioDriver").getMixer();
-    res.shadowMapSize = res.gDriver.getProfile().getMaxShadowMapSize();
+    res.shadowMapSize = res.gDriver.getProfile().getMaxShadowMapSize()/2;
     let sbids = new ArrayList();
     for (let i = 1; i<=RigidBodyWorld.MAX_SHADOW_MAPS; ++i) {
       let sbid = ShadowBufferId.of("physicsWorld.shadow."+i);

@@ -7,8 +7,8 @@ let tyracornApp;
 let drivers;
 let appLoadingFutures;  // List<Future<?>>
 let time = 0.0;
-const basePath = "/tyracorn-web-examples/world-app-01";
-const assetsDirName = "/assets-55a107";
+const basePath = "/tyracorn-web-examples/ui-test-app";
+const assetsDirName = "/assets-aa0f48";
 const localStoragePrefix = "app.";
 let mouseDown = false;
 let mouseLastDragX = 0;
@@ -37915,7 +37915,7 @@ classRegistry.World = World;
 class RigidBodyWorld extends World {
   static AMBIENT_LIGHTS = Dut.immutableList(Light.directional(LightColor.AMBIENT_WHITE, Vec3.DOWN));
   static MAX_SHADOW_MAPS = 6;
-  static NUM_CASCADES = 3;
+  static NUM_CASCADES = 2;
   static CASCADE_SPLIT_LAMBDA = 0.75;
   assetManager;
   gDriver;
@@ -38304,7 +38304,7 @@ class RigidBodyWorld extends World {
     res.solver = SequentialSolver.create(res.timeStep);
     res.gDriver = drivers.getDriver("GraphicsDriver");
     res.audioMixer = drivers.getDriver("AudioDriver").getMixer();
-    res.shadowMapSize = res.gDriver.getProfile().getMaxShadowMapSize();
+    res.shadowMapSize = res.gDriver.getProfile().getMaxShadowMapSize()/2;
     let sbids = new ArrayList();
     for (let i = 1; i<=RigidBodyWorld.MAX_SHADOW_MAPS; ++i) {
       let sbid = ShadowBufferId.of("physicsWorld.shadow."+i);
@@ -38836,801 +38836,218 @@ classRegistry.Scene = Scene;
 // Transslates app specific code
 // -------------------------------------
 
-class BoxMeshFactory {
+class ObjectWrapper {
+  object;
   constructor() {
   }
 
   getClass() {
-    return "BoxMeshFactory";
+    return "ObjectWrapper";
   }
 
-  static rgbBox() {
-    if (arguments.length===4&&arguments[0] instanceof Rgb&&arguments[1] instanceof Rgb&&arguments[2] instanceof Rgb&&arguments[3] instanceof Rgb) {
-      return BoxMeshFactory.rgbBox_4_Rgb_Rgb_Rgb_Rgb(arguments[0], arguments[1], arguments[2], arguments[3]);
-    }
-    else if (arguments.length===3&& typeof arguments[0]==="number"&& typeof arguments[1]==="number"&& typeof arguments[2]==="number") {
-      return BoxMeshFactory.rgbBox_3_number_number_number(arguments[0], arguments[1], arguments[2]);
-    }
-    else {
-      throw new Error("ambiguous overload");
-    }
+  getObject() {
+    return this.object;
   }
 
-  static rgbBox_4_Rgb_Rgb_Rgb_Rgb(c1, c2, c3, c4) {
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.create(Dut.immutableList(VertexAttr.POS3, VertexAttr.RGB), Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b()), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b()), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b()), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b()), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b()))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
-    return res;
-  }
-
-  static rgbBox_3_number_number_number(r, g, b) {
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.create(Dut.immutableList(VertexAttr.POS3, VertexAttr.RGB), Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, 0.5, r, g, b), Vertex.floatValues(-0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(-0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, -0.5, 0.5, r, g, b), Vertex.floatValues(0.5, -0.5, -0.5, r, g, b), Vertex.floatValues(0.5, 0.5, -0.5, r, g, b), Vertex.floatValues(0.5, 0.5, 0.5, r, g, b))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
-    return res;
-  }
-
-  static rgbaBox(c1, c2, c3, c4, a) {
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.create(Dut.immutableList(VertexAttr.POS3, VertexAttr.RGBA), Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(-0.5, -0.5, 0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, 0.5, 0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(-0.5, 0.5, -0.5, c2.r(), c2.g(), c2.b(), a), Vertex.floatValues(-0.5, -0.5, -0.5, c1.r(), c1.g(), c1.b(), a), Vertex.floatValues(0.5, -0.5, 0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, -0.5, -0.5, c4.r(), c4.g(), c4.b(), a), Vertex.floatValues(0.5, 0.5, -0.5, c3.r(), c3.g(), c3.b(), a), Vertex.floatValues(0.5, 0.5, 0.5, c4.r(), c4.g(), c4.b(), a))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
-    return res;
-  }
-
-  static fabricBox() {
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.fabric(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 1, 0), Vertex.floatValues(0.5, 0.5, -0.5, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, -1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, -1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, 0.5, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, -1, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, -1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 1, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 1, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, 1, 0, 0), Vertex.floatValues(0.5, 0.5, 0.5, 1, 0, 0))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
-    return res;
-  }
-
-  static modelBox() {
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, -1, 0, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, -1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, 1, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, 1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, -1, 0, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, -1, 0, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, -0.5, -1, 0, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, -1, 0, 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 1, 0, 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, 1, 0, 0, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, 1, 0, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 1, 0, 0, 1, 1))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
-    return res;
-  }
-
-  static modelSkybox() {
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, 1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, 1, 0, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, 1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, 1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, -1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, -1, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, -1, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, -1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, 1, 0, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 1, 0, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, -0.5, 1, 0, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 1, 0, 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, -1, 0, 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, -1, 0, 0, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, -1, 0, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, -1, 0, 0, 1, 1))), Dut.list(UnpackedMeshFace.triangle(0, 2, 1), UnpackedMeshFace.triangle(0, 3, 2), UnpackedMeshFace.triangle(4, 6, 5), UnpackedMeshFace.triangle(4, 7, 6), UnpackedMeshFace.triangle(8, 10, 9), UnpackedMeshFace.triangle(8, 11, 10), UnpackedMeshFace.triangle(12, 14, 13), UnpackedMeshFace.triangle(12, 15, 14), UnpackedMeshFace.triangle(16, 18, 17), UnpackedMeshFace.triangle(16, 19, 18), UnpackedMeshFace.triangle(20, 22, 21), UnpackedMeshFace.triangle(20, 23, 22))).toMesh();
-    return res;
-  }
-
-  static modelBoxDeformed1() {
-    let en = Vec2.create(1, -1).normalize();
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(1.0, 0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(1.0, 0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1, 0, 0), Vertex.floatValues(-0.5, 0.5, -0.5, 0, 0, -1, 0, 1), Vertex.floatValues(1.0, 0.5, -0.5, 0, 0, -1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1, 1, 0), Vertex.floatValues(1.0, 0.5, 0.5, 0, 0, 1, 1, 1), Vertex.floatValues(-0.5, 0.5, 0.5, 0, 0, 1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, -1, 0, 0, 0, 1), Vertex.floatValues(-0.5, 0.5, 0.5, -1, 0, 0, 1, 1), Vertex.floatValues(-0.5, 0.5, -0.5, -1, 0, 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, -1, 0, 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, en.x(), en.y(), 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, en.x(), en.y(), 0, 0, 0), Vertex.floatValues(1.0, 0.5, -0.5, en.x(), en.y(), 0, 1, 0), Vertex.floatValues(1.0, 0.5, 0.5, en.x(), en.y(), 0, 1, 1))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
-    return res;
-  }
-
-  static modelBoxDeformed2() {
-    let en = Vec2.create(-1, -1).normalize();
-    let res = UnpackedMesh.singleFrame(UnpackedMeshFrame.model(Dut.list(Vertex.floatValues(-0.5, -0.5, 0.5, 0, -1, 0, 0, 1), Vertex.floatValues(-0.5, -0.5, -0.5, 0, -1, 0, 0, 0), Vertex.floatValues(0.5, -0.5, -0.5, 0, -1, 0, 1, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, -1, 0, 1, 1), Vertex.floatValues(-1.0, 0.5, 0.5, 0, 1, 0, 0, 1), Vertex.floatValues(0.5, 0.5, 0.5, 0, 1, 0, 1, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 1, 0, 1, 0), Vertex.floatValues(-1.0, 0.5, -0.5, 0, 1, 0, 0, 0), Vertex.floatValues(-0.5, -0.5, -0.5, 0, 0, -1, 0, 0), Vertex.floatValues(-1.0, 0.5, -0.5, 0, 0, -1, 0, 1), Vertex.floatValues(0.5, 0.5, -0.5, 0, 0, -1, 1, 1), Vertex.floatValues(0.5, -0.5, -0.5, 0, 0, -1, 1, 0), Vertex.floatValues(-0.5, -0.5, 0.5, 0, 0, 1, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 0, 0, 1, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 0, 0, 1, 1, 1), Vertex.floatValues(-1.0, 0.5, 0.5, 0, 0, 1, 0, 1), Vertex.floatValues(-0.5, -0.5, 0.5, en.x(), en.y(), 0, 0, 1), Vertex.floatValues(-1.0, 0.5, 0.5, en.x(), en.y(), 0, 1, 1), Vertex.floatValues(-1.0, 0.5, -0.5, en.x(), en.y(), 0, 1, 0), Vertex.floatValues(-0.5, -0.5, -0.5, en.x(), en.y(), 0, 0, 0), Vertex.floatValues(0.5, -0.5, 0.5, 1, 0, 0, 0, 1), Vertex.floatValues(0.5, -0.5, -0.5, 1, 0, 0, 0, 0), Vertex.floatValues(0.5, 0.5, -0.5, 1, 0, 0, 1, 0), Vertex.floatValues(0.5, 0.5, 0.5, 1, 0, 0, 1, 1))), Dut.list(UnpackedMeshFace.triangle(0, 1, 2), UnpackedMeshFace.triangle(0, 2, 3), UnpackedMeshFace.triangle(4, 5, 6), UnpackedMeshFace.triangle(4, 6, 7), UnpackedMeshFace.triangle(8, 9, 10), UnpackedMeshFace.triangle(8, 10, 11), UnpackedMeshFace.triangle(12, 13, 14), UnpackedMeshFace.triangle(12, 14, 15), UnpackedMeshFace.triangle(16, 17, 18), UnpackedMeshFace.triangle(16, 18, 19), UnpackedMeshFace.triangle(20, 21, 22), UnpackedMeshFace.triangle(20, 22, 23))).toMesh();
-    return res;
-  }
-
-}
-classRegistry.BoxMeshFactory = BoxMeshFactory;
-class PlayUis {
-  static ARROW_UP = UiComponentTrait.of("ARROW_UP");
-  static ARROW_DOWN = UiComponentTrait.of("ARROW_DOWN");
-  static ARROW_LEFT = UiComponentTrait.of("ARROW_LEFT");
-  static ARROW_RIGHT = UiComponentTrait.of("ARROW_RIGHT");
-  static BRAKE = UiComponentTrait.of("BRAKE");
-  static PUNCH = UiComponentTrait.of("PUNCH");
-  static WALK_RUN = UiComponentTrait.of("WALK_RUN");
-  constructor() {
-  }
-
-  getClass() {
-    return "PlayUis";
-  }
-
-  static createUiSizeFnc() {
-    return UiSizeFncs.identity();
-  }
-
-  static createDefaultStyler() {
-    let btnKey = UiComponentStyleKey.plain(UiComponentType.BUTTON);
-    let xsBtnKey = btnKey.plusTrait(UiComponentTrait.XS);
-    let toggleBtnKey = UiComponentStyleKey.plain(UiComponentType.TOGGLE_BUTTON);
-    let xsToggleBtnKey = toggleBtnKey.plusTrait(UiComponentTrait.XS);
-    return DefaultUiStyler.create().setH1Font(FontId.of("kenny-thick-30")).setH2Font(FontId.of("kenny-thick-26")).setH3Font(FontId.of("kenny-thick-24")).setExtraLargeTextFont(FontId.of("kenny-mini-22")).setLargeTextFont(FontId.of("kenny-mini-20")).setMediumTextFont(FontId.of("kenny-mini-18")).setSmallTextFont(FontId.of("kenny-mini-16")).setButtonLabelFont(FontId.of("kenny-mini-18")).setFieldLabelFont(FontId.of("kenny-mini-16")).setFieldValueFont(FontId.of("kenny-mini-16")).setSelectItemTextFont(FontId.of("kenny-mini-18")).setSelectItemHeight(20).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_UP), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-up-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-up-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-up-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_DOWN), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-down-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-down-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-down-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_LEFT), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-left-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-left-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-left-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.ARROW_RIGHT), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-arrow-right-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-arrow-right-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-arrow-right-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(btnKey.plusTrait(UiComponentTrait.S), btnKey.plusTrait(PlayUis.BRAKE), UiComponentStyle.create())).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsBtnKey, btnKey.plusTrait(PlayUis.PUNCH), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.UP_TEXTURE, TextureId.of("button-punch-up"), UiComponentStylePropertyKey.DOWN_TEXTURE, TextureId.of("button-punch-down"), UiComponentStylePropertyKey.DISABLED_TEXTURE, TextureId.of("button-punc-disabled"))))).addCustomStyle(DefaultUiStylerCustomStyle.extension(xsToggleBtnKey, toggleBtnKey.plusTrait(PlayUis.WALK_RUN), UiComponentStyle.create().withProperties(Dut.map(UiComponentStylePropertyKey.OFF_TEXTURE, TextureId.of("button-walk-up"), UiComponentStylePropertyKey.ON_TEXTURE, TextureId.of("button-run-down")))));
-  }
-
-  static create916Panel() {
-    return Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setClipRegion(false).setRegionFnc((t) => {
-  if (t.aspect()>9/16) {
-    return Rect2.create(t.width()/2-(t.height()*9/16)/2, 0, t.height()*9/16, t.height());
-  }
-  else {
-    return Rect2.create(0, 0, t.width(), t.height());
-  }
-});
-  }
-
-  static createExitButton(action) {
-    return Button.create().addTrait(UiComponentTrait.CROSS).setRegionFnc(UiRegionFncs.rightTop(30, 0, 30, 30)).addOnClickAction(action);
-  }
-
-  static createPauseButton(action) {
-    return Button.create().addTrait(UiComponentTrait.HAMBURGER).setRegionFnc(UiRegionFncs.rightTop(30, 0, 30, 30)).addOnClickAction(action);
-  }
-
-}
-classRegistry.PlayUis = PlayUis;
-class CharacterController extends UiComponent {
-  joystick;
-  runButton;
-  punchButton;
-  constructor() {
-    super();
-  }
-
-  getClass() {
-    return "CharacterController";
-  }
-
-  guardInvariants() {
-  }
-
-  getDir() {
-    return this.joystick.getDir();
-  }
-
-  isRun() {
-    return this.runButton.isToggledOn();
-  }
-
-  isPunch() {
-    return this.punchButton.isDown();
-  }
-
-  init(container) {
-    this.joystick.init(container);
-    this.runButton.init(container);
-    this.punchButton.init(container);
-  }
-
-  move(dt) {
-    this.joystick.move(dt);
-    this.runButton.move(dt);
-    this.punchButton.move(dt);
-  }
-
-  draw(painter) {
-    this.joystick.draw(painter);
-    this.runButton.draw(painter);
-    this.punchButton.draw(painter);
-  }
-
-  onContainerResize(size) {
-    this.joystick.onContainerResize(size);
-    this.runButton.onContainerResize(size);
-    this.punchButton.onContainerResize(size);
-  }
-
-  onTouchStart(id, pos, size) {
-    this.joystick.onTouchStart(id, pos, size);
-    this.runButton.onTouchStart(id, pos, size);
-    this.punchButton.onTouchStart(id, pos, size);
-    return false;
-  }
-
-  onTouchMove(id, pos, size) {
-    this.joystick.onTouchMove(id, pos, size);
-    this.runButton.onTouchMove(id, pos, size);
-    this.punchButton.onTouchMove(id, pos, size);
-    return false;
-  }
-
-  onKeyPressed(key) {
-    this.joystick.onKeyPressed(key);
-    this.runButton.onKeyPressed(key);
-    this.punchButton.onKeyPressed(key);
-    return false;
-  }
-
-  onKeyReleased(key) {
-    this.joystick.onKeyReleased(key);
-    this.runButton.onKeyReleased(key);
-    this.punchButton.onKeyReleased(key);
-    return false;
-  }
-
-  onTouchEnd(id, pos, size, cancel) {
-    this.joystick.onTouchEnd(id, pos, size, cancel);
-    this.runButton.onTouchEnd(id, pos, size, cancel);
-    this.punchButton.onTouchEnd(id, pos, size, cancel);
-    return false;
+  setObject(object) {
+    this.object = object;
   }
 
   toString() {
   }
 
-  static create(drivers) {
-    Guard.beTrue(drivers.isDriverAvailable("TouchDriver"), "touch driver is not available");
-    let res = new CharacterController();
-    res.joystick = Joystick.create().setRegionFnc((s) => {
-  if (s.width()>s.height()) {
-    let h5 = s.height()*0.05;
-    let h30 = s.height()*0.3;
-    let size = FMath.clamp(h30, 1, s.width()*0.5-1.5*h5);
-    return Rect2.create(h5, s.height()-h5-size, size, size);
-  }
-  else {
-    let h2 = s.height()*0.02;
-    let h5 = s.height()*0.05;
-    let h20 = s.height()*0.2;
-    let size = FMath.clamp(h20, 1, s.width()*0.5-1.5*h5);
-    return Rect2.create(h2, s.height()-h5-size, size, size);
-  }
-}).setKeyCodeMatchers(KeyCodeMatchers.arrowUpOrW(), KeyCodeMatchers.arrowDownOrS(), KeyCodeMatchers.arrowLeftOrA(), KeyCodeMatchers.arrowRightOrD());
-    res.runButton = ToggleButton.create().addTrait(PlayUis.WALK_RUN).setRegionFnc((s) => {
-  if (s.width()>s.height()) {
-    let h5 = s.height()*0.05;
-    let h7 = s.height()*0.07;
-    let h15 = s.height()*0.15;
-    let h20 = s.height()*0.2;
-    let punchSize = FMath.clamp(h20, 1, s.width()*0.25-h5);
-    let size = FMath.clamp(h15, 1, s.width()*0.25-h7);
-    return Rect2.create(s.width()-punchSize-2*h5-size, s.height()-h5-size, size, size);
-  }
-  else {
-    let h2 = s.height()*0.02;
-    let h5 = s.height()*0.05;
-    let h7 = s.height()*0.07;
-    let h15 = s.height()*0.15;
-    let h20 = s.height()*0.2;
-    let punchSize = FMath.clamp(h20, 1, s.width()*0.25-h5);
-    let size = FMath.clamp(h15, 1, s.width()*0.25-h7);
-    return Rect2.create(s.width()-punchSize-2*h2-size, s.height()-h5-size, size, size);
-  }
-}).setKeyCodeMatcher(KeyCodeMatchers.shift());
-    res.punchButton = Button.create().addTrait(PlayUis.PUNCH).setRegionFnc(UiRegionFncs.rightBottom(200, 220, 150, 150)).setRegionFnc((s) => {
-  if (s.width()>s.height()) {
-    let h5 = s.height()*0.05;
-    let h20 = s.height()*0.2;
-    let size = FMath.clamp(h20, 1, s.width()*0.25-h5);
-    return Rect2.create(s.width()-h5-size, s.height()-h5-size, size, size);
-  }
-  else {
-    let h2 = s.height()*0.02;
-    let h5 = s.height()*0.05;
-    let h20 = s.height()*0.2;
-    let size = FMath.clamp(h20, 1, s.width()*0.25-h5);
-    return Rect2.create(s.width()-h2-size, s.height()-h5-size, size, size);
-  }
-}).setKeyCodeMatcher(KeyCodeMatchers.control());
-    res.guardInvariants();
+  static create(object) {
+    let res = new ObjectWrapper();
+    res.object = object;
     return res;
   }
 
 }
-classRegistry.CharacterController = CharacterController;
-class HumanCharacterBehavior extends Behavior {
-  static JOYSTICK_SENSITIVITY = 1e-5;
-  static IDLE = MeshAnimationKey.of("idle");
-  static WALK = MeshAnimationKey.of("walk");
-  static RUN = MeshAnimationKey.of("jog-forward");
-  cameraId;
-  respawnPos = Vec3.create(0, 1, 0);
-  fallLimit = -20;
-  transform;
-  model;
-  rigidBody;
-  groundedCollider;
-  animationPlayer;
-  grounded = false;
-  walkForce = 16;
-  runForce = 45;
-  airForce = 5;
-  groundedMaxYDiff = 0.3;
-  groundFriction = 10;
-  airFriction = 3;
-  turnSpeed = 3*FMath.PI;
-  turn = 0;
-  constructor(key) {
-    super(key);
-  }
-
-  getClass() {
-    return "HumanCharacterBehavior";
-  }
-
-  guardInvariants() {
-  }
-
-  init() {
-    this.transform = this.actor().getComponent("TransformComponent");
-    this.model = this.actor().getComponent("ModelComponent");
-    this.rigidBody = this.actor().getComponent("RigidBodyComponent");
-    this.groundedCollider = this.actor().getComponentByKey("ColliderComponent", ComponentKey.BODY_COLLIDER);
-  }
-
-  move(dt, inputs) {
-    if (this.transform.getPos().y()<this.fallLimit) {
-      this.transform.setPos(this.respawnPos);
-      this.rigidBody.setVelocity(Vec3.ZERO);
-      this.rigidBody.setAngularVelocity(Vec3.ZERO);
-    }
-    this.updateGrounded();
-    let friction = this.grounded?this.groundFriction:this.airFriction;
-    this.rigidBody.applyForce(this.transform.getPos(), Vec3.create(-friction*this.rigidBody.getMass()*this.rigidBody.getVelocity().x(), 0, -friction*this.rigidBody.getMass()*this.rigidBody.getVelocity().z()));
-    let dir = inputs.getVec2("dir", Vec2.ZERO);
-    let run = inputs.getBoolean("run", false);
-    if (dir.mag()<HumanCharacterBehavior.JOYSTICK_SENSITIVITY) {
-      this.animationPlayer.play(HumanCharacterBehavior.IDLE, MeshAnimationPlayConfig.PLAY);
-    }
-    else {
-      this.animationPlayer.play(run?HumanCharacterBehavior.RUN:HumanCharacterBehavior.WALK, MeshAnimationPlayConfig.PLAY);
-      let ndir = dir.normalize();
-      let camFwd = this.getCameraForward();
-      let wx = camFwd.x()*ndir.y()-camFwd.z()*ndir.x();
-      let wz = camFwd.z()*ndir.y()+camFwd.x()*ndir.x();
-      let force = this.grounded?(run?this.runForce:this.walkForce):this.airForce;
-      this.rigidBody.applyForce(this.transform.getPos(), Vec3.create(wx, 0, wz).scale(force*this.rigidBody.getMass()));
-      this.updateTurn(FMath.atan2(-wx, -wz), dt);
-    }
-    let step = this.animationPlayer.move(dt);
-    this.model.setInterpolation(step.getInterpolation()).setPose(step.getPose());
-    this.transform.setRot(Quaternion.rotY(this.turn));
-    if (this.grounded&&step.getKey().equals(HumanCharacterBehavior.IDLE)) {
-      this.rigidBody.setVelocity(Vec3.create(0, FMath.min(0, this.rigidBody.getVelocity().y()), 0));
-      this.rigidBody.setAngularVelocity(Vec3.ZERO);
-    }
-  }
-
-  getCameraForward() {
-    if (this.cameraId==null||!this.world().actors().exists(this.cameraId)) {
-      return Vec3.create(0, 0, -1);
-    }
-    let camPos = this.world().actors().get(this.cameraId).getComponent("TransformComponent").getPos();
-    let pos = this.transform.getPos();
-    let dx = pos.x()-camPos.x();
-    let dz = pos.z()-camPos.z();
-    let mag = FMath.sqrt(dx*dx+dz*dz);
-    if (mag<1e-3) {
-      return Vec3.create(0, 0, -1);
-    }
-    return Vec3.create(dx/mag, 0, dz/mag);
-  }
-
-  setCameraId(cameraId) {
-    this.cameraId = cameraId;
-    return this;
-  }
-
-  setRespawnPos(respawnPos) {
-    Guard.notNull(respawnPos, "respawnPos cannot be null");
-    this.respawnPos = respawnPos;
-    return this;
-  }
-
-  updateTurn(targetTurn, dt) {
-    let diff = targetTurn-this.turn;
-    while (diff>FMath.PI) {
-      diff = diff-2*FMath.PI;
-    }
-    while (diff<-FMath.PI) {
-      diff = diff+2*FMath.PI;
-    }
-    let maxdTurn = dt*this.turnSpeed;
-    if (FMath.abs(diff)<=maxdTurn) {
-      this.turn = targetTurn;
-    }
-    else {
-      this.turn = this.turn+FMath.signum(diff)*maxdTurn;
-    }
-    if (this.turn>FMath.PI) {
-      this.turn = this.turn-2*FMath.PI;
-    }
-    if (this.turn<-FMath.PI) {
-      this.turn = this.turn+2*FMath.PI;
-    }
-  }
-
-  updateGrounded() {
-    let pos = this.transform.getPos();
-    let bestGroundY = pos.y()+2;
-    let contacts = this.world().collisions().getColliderContacts(this.groundedCollider);
-    for (let cont of contacts) {
-      if (cont.getColliderB().getLayer().equals(CollisionLayer.WORLD)) {
-        for (let cp of cont.getContactPoints()) {
-          if (cp.getPosA().y()<bestGroundY) {
-            bestGroundY = cp.getPosA().y();
-          }
-        }
-      }
-    }
-    this.grounded = bestGroundY<pos.y()+this.groundedMaxYDiff;
-  }
-
-  static create(key, animations) {
-    let res = new HumanCharacterBehavior(key);
-    res.animationPlayer = MeshAnimationPlayer.create(animations, HumanCharacterBehavior.IDLE);
-    res.guardInvariants();
-    return res;
-  }
-
-}
-classRegistry.HumanCharacterBehavior = HumanCharacterBehavior;
-class ThirdPersonCameraBehavior extends Behavior {
-  static LOCAL_FWD = Vec3.create(0, 0, -1);
-  targetId;
-  distance = 5.5;
-  height = 2.6;
-  lookAtHeight = 1.4;
-  followSpeed = 2.5;
-  followFullSpeed = 2;
-  posSmoothing = 10;
-  transform;
-  yaw = 0;
-  focus = null;
-  constructor(key) {
-    super(key);
-  }
-
-  getClass() {
-    return "ThirdPersonCameraBehavior";
-  }
-
-  guardInvariants() {
-  }
-
-  init() {
-    this.transform = this.actor().getComponent("TransformComponent");
-  }
-
-  lateMove(dt, inputs) {
-    if (!this.world().actors().exists(this.targetId)) {
-      return ;
-    }
-    let target = this.world().actors().get(this.targetId);
-    let targetTc = target.getComponent("TransformComponent");
-    let targetPos = targetTc.getPos();
-    let fwd = targetTc.toGlobalRot(ThirdPersonCameraBehavior.LOCAL_FWD);
-    let heading = FMath.atan2(-fwd.x(), -fwd.z());
-    if (this.focus==null) {
-      this.focus = targetPos;
-      this.yaw = heading;
-    }
-    else {
-      this.focus = this.focus.interpolate(targetPos, 1-FMath.pow(FMath.E, -this.posSmoothing*dt));
-      let speed = 0;
-      let rb = target.getComponentNonStrict("RigidBodyComponent");
-      if (rb!=null) {
-        let vel = rb.getVelocity();
-        speed = FMath.sqrt(vel.x()*vel.x()+vel.z()*vel.z());
-      }
-      let speedFactor = FMath.clamp(speed/this.followFullSpeed, 0, 1);
-      let diff = this.wrapAngle(heading-this.yaw);
-      this.yaw = this.wrapAngle(this.yaw+this.followSpeed*FMath.sin(diff)*speedFactor*dt);
-    }
-    let pos = Vec3.create(this.focus.x()+FMath.sin(this.yaw)*this.distance, this.focus.y()+this.height, this.focus.z()+FMath.cos(this.yaw)*this.distance);
-    let lookAt = Vec3.create(this.focus.x(), this.focus.y()+this.lookAtHeight, this.focus.z());
-    this.transform.lookAt(pos, lookAt, Vec3.create(0, 1, 0));
-  }
-
-  getYaw() {
-    return this.yaw;
-  }
-
-  setDistance(distance) {
-    this.distance = distance;
-    return this;
-  }
-
-  setHeight(height) {
-    this.height = height;
-    return this;
-  }
-
-  setFollowSpeed(followSpeed) {
-    this.followSpeed = followSpeed;
-    return this;
-  }
-
-  wrapAngle(a) {
-    let res = a;
-    while (res>FMath.PI) {
-      res = res-2*FMath.PI;
-    }
-    while (res<-FMath.PI) {
-      res = res+2*FMath.PI;
-    }
-    return res;
-  }
-
-  static create(key, targetId) {
-    let res = new ThirdPersonCameraBehavior(key);
-    res.targetId = targetId;
-    res.guardInvariants();
-    return res;
-  }
-
-}
-classRegistry.ThirdPersonCameraBehavior = ThirdPersonCameraBehavior;
-class WorldApp01 extends TyracornScreen {
-  static WORLD_HALF_SIZE = 250;
-  static NUM_SHAPES = 400;
-  static NUM_HILLS = 30;
-  static WALL_HEIGHT = 4;
-  static FREE_RADIUS = 8;
-  static FOG_COLOR = Rgb.create(0.54, 0.62, 0.68);
-  time = 0;
-  world;
-  worldComponent;
-  fogMode = 0;
-  inputs = InputCache.create();
+classRegistry.ObjectWrapper = ObjectWrapper;
+class UiTestApp extends TyracornScreen {
   ui;
-  controller;
-  paused = false;
   constructor() {
     super();
   }
 
   getClass() {
-    return "WorldApp01";
+    return "UiTestApp";
   }
 
   move(drivers, screenManager, dt) {
-    this.time = this.time+dt;
     let gDriver = drivers.getDriver("GraphicsDriver");
-    if (this.paused&&this.ui.getNumLayers()==1) {
-      this.ui.pushLayer();
-      this.ui.addComponent(Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setRegionFnc(UiRegionFncs.full()));
-      let menuPanel = Panel.create().setRegionFnc(UiRegionFncs.center(250, 250));
-      this.ui.addComponent(menuPanel);
-      menuPanel.addComponent(Label.create().addTrait(UiComponentTrait.H1).setAlignment(TextAlignment.CENTER_TOP).setPosFnc(UiPosFncs.centerTop(40)).setText("Pause"));
-      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(100, 150, 30)).setText("Resume").addOnClickAction((evtSource) => {
-  this.paused = false;
-  this.ui.popLayer();
-}));
-      if (drivers.getPlatform().isExitable()) {
-        menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(150, 150, 30)).setText("Exit").addOnClickAction(UiEventActions.exitApp(screenManager)));
-      }
-    }
     gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
-    if (!this.paused) {
-      this.inputs.put("dir", this.controller.getDir());
-      this.inputs.put("run", this.controller.isRun());
-      this.world.move(dt, this.inputs);
-    }
-    this.world.render(RenderRequest.NORMAL);
+    this.ui.move(dt);
     gDriver.clearBuffers(BufferId.DEPTH);
     let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
-    this.ui.move(dt);
     uiRenderer.render(this.ui);
     uiRenderer.end();
   }
 
   load(drivers, screenManager, properties) {
+    let res = new ArrayList();
     let assets = drivers.getDriver("AssetManager");
-    return Dut.list(assets.resolveAsync(Path.of("asset:packages/ui")), assets.resolveAsync(Path.of("asset:packages/primitives.tap")), assets.resolveAsync(Path.of("asset:packages/skybox.tap")), assets.resolveAsync(Path.of("asset:packages/characters/base-human.tap")));
+    res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
+    return res;
   }
 
   init(drivers, screenManager, properties) {
+    let platform = drivers.getPlatform();
     let assets = drivers.getDriver("AssetManager");
-    Fonts.prepareScaledFonts(assets, Dut.set(10, 12, 14, 16, 18, 20, 22, 24, 26, 30));
-    assets.put(MaterialId.of("world.ground"), Material.fromColors(Rgb.create(0.10, 0.14, 0.08), Rgb.create(0.30, 0.42, 0.22), Rgb.gray(0.05), 4));
-    assets.put(MaterialId.of("world.hill-0"), Material.fromColors(Rgb.create(0.09, 0.13, 0.07), Rgb.create(0.27, 0.40, 0.20), Rgb.gray(0.05), 4));
-    assets.put(MaterialId.of("world.hill-1"), Material.fromColors(Rgb.create(0.11, 0.13, 0.07), Rgb.create(0.36, 0.42, 0.22), Rgb.gray(0.05), 4));
-    assets.put(MaterialId.of("world.hill-2"), Material.fromColors(Rgb.create(0.10, 0.11, 0.09), Rgb.create(0.33, 0.36, 0.30), Rgb.gray(0.05), 4));
-    assets.put(MaterialId.of("world.wall"), Material.fromColors(Rgb.gray(0.15), Rgb.gray(0.45), Rgb.gray(0.1), 8));
-    assets.put(MaterialId.of("world.brass"), Material.BRASS);
-    assets.put(MaterialId.of("world.bronze"), Material.BRONZE);
-    assets.put(MaterialId.of("world.chrome"), Material.CHROME);
-    assets.put(MaterialId.of("world.copper"), Material.COPPER);
-    assets.put(MaterialId.of("world.gold"), Material.GOLD);
-    assets.put(MaterialId.of("world.silver"), Material.SILVER);
-    assets.put(MaterialId.of("world.plastic"), Material.WHITE_PLASTIC);
-    let shapeMaterials = Dut.list(MaterialId.of("world.brass"), MaterialId.of("world.bronze"), MaterialId.of("world.chrome"), MaterialId.of("world.copper"), MaterialId.of("world.gold"), MaterialId.of("world.silver"), MaterialId.of("world.plastic"));
-    let boxMeshId = MeshId.of("world.box");
-    assets.put(boxMeshId, BoxMeshFactory.modelBox());
-    let sphereMeshId = assets.get("Model", ModelId.of("sphere")).getParts().get(0).getMesh();
-    let groundModelId = ModelId.of("world.ground");
-    assets.put(groundModelId, Model.simple(boxMeshId, MaterialId.of("world.ground")));
-    let wallModelId = ModelId.of("world.wall");
-    assets.put(wallModelId, Model.simple(boxMeshId, MaterialId.of("world.wall")));
-    for (let i = 0; i<shapeMaterials.size(); ++i) {
-      assets.put(ModelId.of("world.box-"+i), Model.simple(boxMeshId, shapeMaterials.get(i)));
-      assets.put(ModelId.of("world.sphere-"+i), Model.simple(sphereMeshId, shapeMaterials.get(i)));
-    }
-    let wallColMatId = PhysicalMaterialId.of("world.wall");
-    assets.put(wallColMatId, PhysicalMaterial.simple(0.3, 1.8, 1.8));
-    let charColMatId = PhysicalMaterialId.of("world.character");
-    assets.put(charColMatId, PhysicalMaterial.create(0, PhysicalMaterialCombineType.MIN, 0, 0, PhysicalMaterialCombineType.MIN));
-    let hills = new ArrayList();
-    let hillHulls = new ArrayList();
-    let hillRots = new ArrayList();
-    while (hills.size()<WorldApp01.NUM_HILLS) {
-      let r = Randoms.nextFloat(12, 35);
-      let x = Randoms.nextFloat(-WorldApp01.WORLD_HALF_SIZE+r+10, WorldApp01.WORLD_HALF_SIZE-r-10);
-      let z = Randoms.nextFloat(-WorldApp01.WORLD_HALF_SIZE+r+10, WorldApp01.WORLD_HALF_SIZE-r-10);
-      if (x*x+z*z<(r+WorldApp01.FREE_RADIUS)*(r+WorldApp01.FREE_RADIUS)) {
-        continue;
-      }
-      let h = r*Randoms.nextFloat(0.12, 0.28);
-      let idx = hills.size();
-      let name = "hill-"+idx;
-      let hull = WorldApp01.hillHull(r, h, 5, 14);
-      let hillMeshId = MeshId.of("world."+name);
-      assets.put(hillMeshId, WorldApp01.createConvexMesh(hull));
-      assets.put(ModelId.of("world."+name), Model.simple(hillMeshId, MaterialId.of("world.hill-"+(idx%3))));
-      hills.add(Vec3.create(x, z, r));
-      hillHulls.add(hull);
-      hillRots.add(Randoms.nextFloat(0, FMath.PI*2));
-    }
-    this.world = RigidBodyWorld.create(drivers);
-    this.worldComponent = WorldComponent.create(ComponentKey.WORLD).setGravity(Vec3.create(0, -9.81, 0)).setDrag(0.5).setAngularDrag(0.5).setBoundary(Aabb3.create(-WorldApp01.WORLD_HALF_SIZE-50, -50, -WorldApp01.WORLD_HALF_SIZE-50, WorldApp01.WORLD_HALF_SIZE+50, 100, WorldApp01.WORLD_HALF_SIZE+50));
-    this.applyFogMode();
-    let worldActor = Actor.create("world").setName("world").addComponent(this.worldComponent);
-    this.world.actors().add(ActorId.ROOT, worldActor);
-    let skybox = Actor.create("skybox").setName("skybox").addComponent(TransformComponent.create(ComponentKey.TRANSFORM)).addComponent(SkyboxComponent.create(ComponentKey.SKYBOX).setModelId(ModelId.of("skybox-1")).setTransform(Mat44.scale(300, 300, 300))).addComponent(AutoRotateComponent.create(ComponentKey.AUTO_ROTATE).setAngularVelocity(Vec3.create(0, 0.02, 0)));
-    this.world.actors().add(ActorId.ROOT, skybox);
-    let ground = Actor.create("ground").setName("ground").addComponent(TransformComponent.create(ComponentKey.TRANSFORM)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.trans(0, -0.5, 0).mul(Mat44.scale(WorldApp01.WORLD_HALF_SIZE*2, 1, WorldApp01.WORLD_HALF_SIZE*2)))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(Vec3.create(WorldApp01.WORLD_HALF_SIZE*2, 2, WorldApp01.WORLD_HALF_SIZE*2)).setPos(Vec3.create(0, -1, 0)).setMaterialId(wallColMatId));
-    this.world.actors().add(ActorId.ROOT, ground);
-    let wallLen = WorldApp01.WORLD_HALF_SIZE*2+2;
-    this.world.actors().add(ActorId.ROOT, this.createStaticShape("wall-north", wallModelId, ColliderShape.BOX, Vec3.create(0, WorldApp01.WALL_HEIGHT/2, -WorldApp01.WORLD_HALF_SIZE-0.5), 0, Vec3.create(wallLen, WorldApp01.WALL_HEIGHT, 1), wallColMatId));
-    this.world.actors().add(ActorId.ROOT, this.createStaticShape("wall-south", wallModelId, ColliderShape.BOX, Vec3.create(0, WorldApp01.WALL_HEIGHT/2, WorldApp01.WORLD_HALF_SIZE+0.5), 0, Vec3.create(wallLen, WorldApp01.WALL_HEIGHT, 1), wallColMatId));
-    this.world.actors().add(ActorId.ROOT, this.createStaticShape("wall-west", wallModelId, ColliderShape.BOX, Vec3.create(-WorldApp01.WORLD_HALF_SIZE-0.5, WorldApp01.WALL_HEIGHT/2, 0), 0, Vec3.create(1, WorldApp01.WALL_HEIGHT, wallLen), wallColMatId));
-    this.world.actors().add(ActorId.ROOT, this.createStaticShape("wall-east", wallModelId, ColliderShape.BOX, Vec3.create(WorldApp01.WORLD_HALF_SIZE+0.5, WorldApp01.WALL_HEIGHT/2, 0), 0, Vec3.create(1, WorldApp01.WALL_HEIGHT, wallLen), wallColMatId));
-    for (let i = 0; i<hills.size(); ++i) {
-      let hill = hills.get(i);
-      let name = "hill-"+i;
-      this.world.actors().add(ActorId.ROOT, this.createConvexShape(name, ModelId.of("world."+name), hillHulls.get(i), Vec3.create(hill.x(), -0.15, hill.y()), hillRots.get(i), wallColMatId));
-    }
-    let placed = 0;
-    while (placed<WorldApp01.NUM_SHAPES) {
-      let x = Randoms.nextFloat(-WorldApp01.WORLD_HALF_SIZE+5, WorldApp01.WORLD_HALF_SIZE-5);
-      let z = Randoms.nextFloat(-WorldApp01.WORLD_HALF_SIZE+5, WorldApp01.WORLD_HALF_SIZE-5);
-      if (x*x+z*z<WorldApp01.FREE_RADIUS*WorldApp01.FREE_RADIUS) {
-        continue;
-      }
-      if (this.isInsideHill(hills, x, z, 3)) {
-        continue;
-      }
-      let matIdx = FMath.trunc(Randoms.nextFloat(0, shapeMaterials.size()-0.001));
-      let rotY = Randoms.nextFloat(0, FMath.PI*2);
-      let kind = Randoms.nextFloat(0, 1);
-      let id = "shape-"+placed;
-      if (kind<0.45) {
-        let sx = Randoms.nextFloat(1, 6);
-        let sy = Randoms.nextFloat(1, 5);
-        let sz = Randoms.nextFloat(1, 6);
-        this.world.actors().add(ActorId.ROOT, this.createStaticShape(id, ModelId.of("world.box-"+matIdx), ColliderShape.BOX, Vec3.create(x, sy/2, z), rotY, Vec3.create(sx, sy, sz), wallColMatId));
-      }
-      else if (kind<0.75) {
-        let s = Randoms.nextFloat(0.8, 2.5);
-        let h = Randoms.nextFloat(6, 18);
-        this.world.actors().add(ActorId.ROOT, this.createStaticShape(id, ModelId.of("world.box-"+matIdx), ColliderShape.BOX, Vec3.create(x, h/2, z), rotY, Vec3.create(s, h, s), wallColMatId));
-      }
-      else {
-        let r = Randoms.nextFloat(0.8, 4);
-        this.world.actors().add(ActorId.ROOT, this.createStaticShape(id, ModelId.of("world.sphere-"+matIdx), ColliderShape.SPHERE, Vec3.create(x, r*0.6, z), rotY, Vec3.create(r, r, r), wallColMatId));
-      }
-      ++placed;
-    }
-    let light = Actor.create("light").setName("light").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(10, 25, 15), Vec3.create(0, 0, 0), Vec3.create(1, 0, 0))).addComponent(LightComponent.create(ComponentKey.LIGHT_1).setType(LightType.DIRECTIONAL).setShadow(true).setShadowMapStrategy(ShadowMapStrategy.createCascade()).setAmbient(Rgb.gray(0.45)).setDiffuse(Rgb.gray(0.6)).setSpecular(Rgb.WHITE));
-    this.world.actors().add(ActorId.ROOT, light);
-    let camera = Actor.create("camera").setName("camera").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(0, 5, 7), Vec3.create(0.0, 1.0, 0.0), Vec3.create(0, 1, 0))).addComponent(CameraComponent.create(ComponentKey.CAMERA).setPersp(FMath.toRadians(60), 1, 0.3, 150.0)).addComponent(CameraFovyComponent.create(ComponentKey.CAMERA_FOVY)).addComponent(ThirdPersonCameraBehavior.create(ComponentKey.CAMERA_CONTROLLER, ActorId.of("character")).setDistance(5.5).setHeight(2.6).setFollowSpeed(2.5));
-    this.world.actors().add(ActorId.ROOT, camera);
-    let animations = assets.get("MeshAnimationCollection", MeshAnimationCollectionId.of("base-human"));
-    let characterModel = assets.get("Model", ModelId.of("base-human"));
-    let character = Actor.create("character").setName("character").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0, 0.5, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(ModelId.of("base-human")).setTransform(Mat44.rotY(FMath.PI)).setPose(characterModel.getArmature().getBasePose())).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setMass(70).setRotationLock(true).setKinematic(false)).addComponent(ColliderComponent.create(ComponentKey.BODY_COLLIDER).setLayer(CollisionLayer.OBJECT).setPos(Vec3.create(0, 0.9, 0)).setShape(ColliderShape.CAPSULE).setRadius(0.35).setHeight(1.8).setMaterialId(charColMatId)).addComponent(HumanCharacterBehavior.create(ComponentKey.random(), animations).setCameraId(ActorId.of("camera")).setRespawnPos(Vec3.create(0, 1, 0)));
-    this.world.actors().add(ActorId.ROOT, character);
-    this.ui = StretchUi.create(PlayUis.createUiSizeFnc()).setStyler(PlayUis.createDefaultStyler());
-    let fogBtn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.leftTop(10, 10, 180, 30)).setText(this.getFogModeName());
-    fogBtn.addOnClickAction((evtSource) => {
-  this.fogMode = (this.fogMode+1)%4;
-  this.applyFogMode();
-  fogBtn.setText(this.getFogModeName());
-});
-    this.ui.addComponent(fogBtn);
-    this.controller = CharacterController.create(drivers);
-    this.ui.addComponent(this.controller);
-    this.ui.addComponent(PlayUis.createPauseButton((evt) => {
-  this.paused = true;
+    Fonts.prepareScaledFonts(assets, Dut.set(10, 12, 14, 16, 18, 20, 22, 24, 26, 28));
+    this.ui = StretchUi.create(UiSizeFncs.scale(0.7));
+    let tabs = TabContainer.create().setRegionFnc(UiRegionFncs.fullFromTop(50));
+    this.ui.addComponent(tabs);
+    let navbar = TabNavbar.create().setTabContainer(tabs).setRegionFnc(UiRegionFncs.fullTop(50)).addTextTabLink("Labels").addTextTabLink("Buttons").addTextTabLink("Selects").addTextTabLink("Inputs").addTextTabLink("Randoms");
+    this.ui.addComponent(navbar);
+    let labelsTab = Tab.create();
+    tabs.addTab(labelsTab);
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(10, 10)).setText("Example of H1 text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.H2).setPosFnc(UiPosFncs.leftTop(10, 50)).setText("Example of H2 text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.H3).setPosFnc(UiPosFncs.leftTop(10, 90)).setText("Example of H3 text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.XL).setPosFnc(UiPosFncs.leftTop(10, 130)).setText("Example of extra-large regular text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.L).setPosFnc(UiPosFncs.leftTop(10, 160)).setText("Example of large regular text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(10, 190)).setText("Example of regular text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.S).setPosFnc(UiPosFncs.leftTop(10, 220)).setText("Example of small regular text").setAlignment(TextAlignment.LEFT_TOP));
+    labelsTab.addComponent(Label.create().addTrait(UiComponentTrait.XS).setPosFnc(UiPosFncs.leftTop(10, 250)).setText("Example of extra-small regular text").setAlignment(TextAlignment.LEFT_TOP));
+    let butonsTab = Tab.create();
+    tabs.addTab(butonsTab);
+    butonsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(10, 10)).setText("Regular buttons").setAlignment(TextAlignment.LEFT_TOP));
+    butonsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(10, 40)).setText("Press by Q, H, G or Ctrl + E").setAlignment(TextAlignment.LEFT_TOP));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 70, 20, 20)).addTrait(UiComponentTrait.XS).setText("XS").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Q")).addOnClickAction((evt) => {
+  platform.logInfo("XS button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(40, 70, 20, 20)).addTrait(UiComponentTrait.HAMBURGER).setText("").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("H")).addOnClickAction((evt) => {
+  platform.logInfo("Hamburger button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(70, 70, 20, 20)).addTrait(UiComponentTrait.CROSS).setText("").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("G")).addOnClickAction((evt) => {
+  platform.logInfo("Cross button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 100, 50, 20)).addTrait(UiComponentTrait.S).setText("Small").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Q")).addOnClickAction((evt) => {
+  platform.logInfo("S button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 130, 100, 20)).setText("Medium").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Q")).addOnClickAction((evt) => {
+  platform.logInfo("M button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 160, 150, 20)).addTrait(UiComponentTrait.L).setText("Large").setKeyCodeMatchers(Dut.list(KeyCodeMatchers.control(), KeyCodeMatchers.upperCharacter("E"))).addOnClickAction((evt) => {
+  platform.logInfo("L button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 190, 200, 20)).addTrait(UiComponentTrait.XL).setText("Extra Large").setKeyCodeMatchers(Dut.list(KeyCodeMatchers.control(), KeyCodeMatchers.upperCharacter("E"))).addOnClickAction((evt) => {
+  platform.logInfo("XL button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 220, 100, 20)).setText("Disabled").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Q")).setDisabled(true).addOnClickAction((evt) => {
+  platform.logInfo("Disabled button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(120, 220, 20, 20)).addTrait(UiComponentTrait.HAMBURGER).setText("").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("H")).setDisabled(true).addOnClickAction((evt) => {
+  platform.logInfo("Disabled hamburger button - click");
+}));
+    butonsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(150, 220, 20, 20)).addTrait(UiComponentTrait.CROSS).setText("").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("G")).setDisabled(true).addOnClickAction((evt) => {
+  platform.logInfo("Disabled cross button - click");
+}));
+    butonsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(230, 10)).setText("Toggle buttons").setAlignment(TextAlignment.LEFT_TOP));
+    butonsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(230, 40)).setText("Toggle by Z or Shift + X").setAlignment(TextAlignment.LEFT_TOP));
+    butonsTab.addComponent(ToggleButton.create().setRegionFnc(UiRegionFncs.leftTop(230, 70, 20, 20)).addTrait(UiComponentTrait.XS).setText("XS").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Z")).addOnToggleAction((evt) => {
+  platform.logInfo("XS toggle button - toggled");
+}));
+    butonsTab.addComponent(ToggleButton.create().setRegionFnc(UiRegionFncs.leftTop(230, 100, 50, 20)).addTrait(UiComponentTrait.S).setText("Small").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Z")).addOnToggleAction((evt) => {
+  platform.logInfo("S toggle button - toggled");
+}));
+    butonsTab.addComponent(ToggleButton.create().setRegionFnc(UiRegionFncs.leftTop(230, 130, 100, 20)).setText("Medium").setKeyCodeMatcher(KeyCodeMatchers.upperCharacter("Z")).addOnToggleAction((evt) => {
+  platform.logInfo("M toggle button - toggled");
+}));
+    butonsTab.addComponent(ToggleButton.create().setRegionFnc(UiRegionFncs.leftTop(230, 160, 150, 20)).addTrait(UiComponentTrait.L).setText("Large").setKeyCodeMatchers(Dut.list(KeyCodeMatchers.shift(), KeyCodeMatchers.upperCharacter("X"))).addOnToggleAction((evt) => {
+  platform.logInfo("L toggle button - toggled");
+}));
+    butonsTab.addComponent(ToggleButton.create().setRegionFnc(UiRegionFncs.leftTop(230, 190, 200, 20)).addTrait(UiComponentTrait.XL).setText("Extra Large").setKeyCodeMatchers(Dut.list(KeyCodeMatchers.shift(), KeyCodeMatchers.upperCharacter("X"))).addOnToggleAction((evt) => {
+  platform.logInfo("XL toggle button - toggled");
+}));
+    butonsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(450, 10)).setText("Joystick").setAlignment(TextAlignment.LEFT_TOP));
+    butonsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(450, 40)).setText("Control by arrows or WSAD").setAlignment(TextAlignment.LEFT_TOP));
+    butonsTab.addComponent(Joystick.create().setRegionFnc(UiRegionFncs.leftTop(450, 70, 80, 80)).setKeyCodeMatchers(KeyCodeMatchers.arrowUpOrW(), KeyCodeMatchers.arrowDownOrS(), KeyCodeMatchers.arrowLeftOrA(), KeyCodeMatchers.arrowRightOrD()));
+    butonsTab.addComponent(Joystick.create().addTrait(UiComponentTrait.SQUARE).setRegionFnc(UiRegionFncs.leftTop(450, 160, 80, 80)).setCircle(false).setKeyCodeMatchers(KeyCodeMatchers.arrowUpOrW(), KeyCodeMatchers.arrowDownOrS(), KeyCodeMatchers.arrowLeftOrA(), KeyCodeMatchers.arrowRightOrD()));
+    let selectsTab = Tab.create();
+    tabs.addTab(selectsTab);
+    selectsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(10, 10)).setText("Few items").setAlignment(TextAlignment.LEFT_TOP));
+    selectsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(10, 40)).setText("No srolling").setAlignment(TextAlignment.LEFT_TOP));
+    selectsTab.addComponent(ListSelect.create().setRegionFnc(UiRegionFncs.leftTop(10, 70, 200, 100)).addOnSelectAction((src) => {
+  platform.logInfo("Small list: "+(src).getSelectedIndexes().toString());
+}).addItem(ListSelectItem.create("item1", "Item 1")).addItem(ListSelectItem.create("item2", "Item 2")).addItem(ListSelectItem.create("item3", "Item 3 - string that is long enough to be clipped")));
+    selectsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(230, 10)).setText("Scrolling").setAlignment(TextAlignment.LEFT_TOP));
+    selectsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(230, 40)).setText("Necessary to scroll").setAlignment(TextAlignment.LEFT_TOP));
+    selectsTab.addComponent(ListSelect.create().setRegionFnc(UiRegionFncs.leftTop(230, 70, 200, 100)).addOnSelectAction((src) => {
+  platform.logInfo("Big list: "+(src).getSelectedIndexes().toString());
+}).addItem(ListSelectItem.create("item1", "Item 1")).addItem(ListSelectItem.create("item2", "Item 2")).addItem(ListSelectItem.create("item3", "Item 3")).addItem(ListSelectItem.create("item4", "Item 4")).addItem(ListSelectItem.create("item5", "Item 5")).addItem(ListSelectItem.create("item6", "Item 6")).addItem(ListSelectItem.create("item7", "Item 7")).addItem(ListSelectItem.create("item8", "Item 8")).addItem(ListSelectItem.create("item9", "Item 9")).addItem(ListSelectItem.create("item10", "Item 10")).addItem(ListSelectItem.create("item11", "Item 11")).addItem(ListSelectItem.create("item12", "Item 12")).addItem(ListSelectItem.create("item13", "Item 13")).addItem(ListSelectItem.create("item14", "Item 14")).addItem(ListSelectItem.create("item15", "Item 15")).addItem(ListSelectItem.create("item16", "Item 16")).addItem(ListSelectItem.create("item17", "Item 17")).addItem(ListSelectItem.create("item18", "Item 18")).addItem(ListSelectItem.create("item19", "Item 19")).addItem(ListSelectItem.create("item20", "Item 20")).addItem(ListSelectItem.create("item21", "Item 21")).addItem(ListSelectItem.create("item22", "Item 22")).addItem(ListSelectItem.create("item23", "Item 23")).addItem(ListSelectItem.create("item24", "Item 24")).addItem(ListSelectItem.create("item25", "Item 25")).addItem(ListSelectItem.create("item26", "Item 26")).addItem(ListSelectItem.create("item27", "Item 27")).addItem(ListSelectItem.create("item28", "Item 28")).addItem(ListSelectItem.create("item29", "Item 29")).addItem(ListSelectItem.create("item30", "Item 30")));
+    selectsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(450, 10)).setText("Dropdown").setAlignment(TextAlignment.LEFT_TOP));
+    selectsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(450, 40)).setText("Select item from dropdown").setAlignment(TextAlignment.LEFT_TOP));
+    selectsTab.addComponent(Dropdown.create().setRegionFnc(UiRegionFncs.leftTop(450, 70, 100, 30)).setLabelText("Small tiems").setSelected(DropdownItem.create("", "")).addItem(DropdownItem.create("item1", "Item 1")).addItem(DropdownItem.create("item2", "Item 2")).addItem(DropdownItem.create("item3", "Item 3 - string that is long enough to be clipped")).addOnChangeAction((src) => {
+  platform.logInfo("Dropdown changed: "+(src).getSelected().getText());
+}));
+    selectsTab.addComponent(Dropdown.create().setRegionFnc(UiRegionFncs.leftTop(450, 110, 100, 30)).setLabelText("Many tiems").setSelected(DropdownItem.create("", "")).addItem(DropdownItem.create("item1", "Item 1")).addItem(DropdownItem.create("item2", "Item 2")).addItem(DropdownItem.create("item3", "Item 3")).addItem(DropdownItem.create("item4", "Item 4")).addItem(DropdownItem.create("item5", "Item 5")).addItem(DropdownItem.create("item6", "Item 6")).addItem(DropdownItem.create("item7", "Item 7")).addItem(DropdownItem.create("item8", "Item 8")).addItem(DropdownItem.create("item9", "Item 9")).addItem(DropdownItem.create("item10", "Item 10")).addItem(DropdownItem.create("item11", "Item 11")).addItem(DropdownItem.create("item12", "Item 12")).addItem(DropdownItem.create("item13", "Item 13")).addItem(DropdownItem.create("item14", "Item 14")).addItem(DropdownItem.create("item15", "Item 15")).addItem(DropdownItem.create("item16", "Item 16")).addItem(DropdownItem.create("item17", "Item 17")).addItem(DropdownItem.create("item18", "Item 18")).addItem(DropdownItem.create("item19", "Item 19")).addItem(DropdownItem.create("item20", "Item 20")).addOnChangeAction((src) => {
+  platform.logInfo("Dropdown changed: "+(src).getSelected().getText());
+}));
+    selectsTab.addComponent(Panel.create().setRegionFnc(UiRegionFncs.leftTop(450, 150, 120, 50)).addComponent(Dropdown.create().setRegionFnc(UiRegionFncs.leftTop(10, 10, 100, 30)).setLabelText("Dropdown in panel").setSelected(DropdownItem.create("", "")).addItem(DropdownItem.create("item1", "Item 1")).addItem(DropdownItem.create("item2", "Item 2")).addItem(DropdownItem.create("item3", "Item 3")).addItem(DropdownItem.create("item4", "Item 4")).addItem(DropdownItem.create("item5", "Item 5")).addItem(DropdownItem.create("item6", "Item 6")).addItem(DropdownItem.create("item7", "Item 7")).addItem(DropdownItem.create("item8", "Item 8")).addItem(DropdownItem.create("item9", "Item 9")).addItem(DropdownItem.create("item10", "Item 10")).addItem(DropdownItem.create("item11", "Item 11")).addItem(DropdownItem.create("item12", "Item 12")).addItem(DropdownItem.create("item13", "Item 13")).addItem(DropdownItem.create("item14", "Item 14")).addItem(DropdownItem.create("item15", "Item 15")).addItem(DropdownItem.create("item16", "Item 16")).addItem(DropdownItem.create("item17", "Item 17")).addItem(DropdownItem.create("item18", "Item 18")).addItem(DropdownItem.create("item19", "Item 19")).addItem(DropdownItem.create("item20", "Item 20")).addOnChangeAction((src) => {
+  platform.logInfo("Penel dropdown changed: "+(src).getSelected().getText());
+})));
+    selectsTab.addComponent(Dropdown.create().setRegionFnc(UiRegionFncs.leftTop(450, 210, 100, 30)).setLabelText("Disabled").setDisabled(true).setSelected(DropdownItem.create("item1", "item1")).addItem(DropdownItem.create("item1", "Item 1")).addItem(DropdownItem.create("item2", "Item 2")).addItem(DropdownItem.create("item3", "Item 3 - string that is long enough to be clipped")));
+    let inputsTab = Tab.create();
+    tabs.addTab(inputsTab);
+    inputsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(10, 10)).setText("Text fields").setAlignment(TextAlignment.LEFT_TOP));
+    inputsTab.addComponent(Label.create().setPosFnc(UiPosFncs.leftTop(10, 40)).setText("Input text, integers, and floats").setAlignment(TextAlignment.LEFT_TOP));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(10, 70, 100, 30)).setLabelText("Text").setValue("Hello").setConstraint(TextFieldFreeConstraint.create(10)).addOnChangeAction((src) => {
+  platform.logInfo("Text field changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(10, 110, 100, 30)).setLabelText("Integer").setValue("0").setConstraint(TextFieldIntegerConstraint.create(true, 8)).addOnChangeAction((src) => {
+  platform.logInfo("Integer field changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(10, 150, 100, 30)).setLabelText("Not negative Integer").setValue("0").setConstraint(TextFieldIntegerConstraint.create(false, 8)).addOnChangeAction((src) => {
+  platform.logInfo("Not negative Integer field changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(10, 190, 100, 30)).setLabelText("Float").setValue("0.0").setConstraint(TextFieldFloatConstraint.create(true, 8)).addOnChangeAction((src) => {
+  platform.logInfo("Float field changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(10, 230, 100, 30)).setLabelText("Not negative Float").setValue("0.0").setConstraint(TextFieldFloatConstraint.create(false, 8)).addOnChangeAction((src) => {
+  platform.logInfo("Not negative Float field changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(120, 70, 100, 30)).setLabelText("Read Only").setValue("Can't change").setReadOnly(true));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(120, 110, 100, 30)).setLabelText("Live Change").setValue("").setLiveChange(true).addOnChangeAction((src) => {
+  platform.logInfo("Live Change field changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(120, 150, 100, 30)).setLabelText("Disabled").setValue("Disabled").setDisabled(true));
+    inputsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(230, 10)).setText("Sliders").setAlignment(TextAlignment.LEFT_TOP));
+    inputsTab.addComponent(Slider.create().setRegionFnc(UiRegionFncs.leftTop(230, 70, 200, 30)).setMin(0).setMax(100).setStep(1).setValue(20).addOnChangeAction((src) => {
+  platform.logInfo("Slider 1 changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(Slider.create().setRegionFnc(UiRegionFncs.leftTop(230, 110, 200, 30)).setMin(-1).setMax(1).setStep(0.25).setValue(0).addOnChangeAction((src) => {
+  platform.logInfo("Slider 2 changed: "+(src).getValue());
+}));
+    inputsTab.addComponent(Slider.create().setRegionFnc(UiRegionFncs.leftTop(230, 150, 200, 30)).setDisabled(true).setMin(0).setMax(100).setStep(1).setValue(33).addOnChangeAction((src) => {
+  platform.logInfo("Slider 3 changed: "+(src).getValue());
+}));
+    let randomsTab = Tab.create();
+    tabs.addTab(randomsTab);
+    let gen = ObjectWrapper.create(XorShift32RandomGenerator.create(952045));
+    randomsTab.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(10, 10)).setText("Seeded").setAlignment(TextAlignment.LEFT_TOP));
+    randomsTab.addComponent(TextField.create().setRegionFnc(UiRegionFncs.leftTop(10, 70, 100, 30)).setLabelText("Seed").setConstraint(TextFieldIntegerConstraint.create(false, 8)).setValue("952045").addOnChangeAction((src) => {
+  let tf = src;
+  let seed = Integer.parseInt(tf.getValue());
+  gen.setObject(XorShift32RandomGenerator.create(seed));
+  platform.logInfo("Updated seed to: "+seed);
+}));
+    randomsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 110, 100, 20)).setText("Next Int").addOnClickAction((evt) => {
+  platform.logInfo("Random Int: "+gen.getObject().nextInt(0, 1000));
+}));
+    randomsTab.addComponent(Button.create().setRegionFnc(UiRegionFncs.leftTop(10, 140, 100, 20)).setText("Next Float").addOnClickAction((evt) => {
+  platform.logInfo("Random Float: "+gen.getObject().nextFloat(0, 1000));
 }));
     this.ui.subscribe(drivers);
-    let dlist = InputCacheDisplayListener.create(this.inputs);
-    screenManager.addLeaveAction(UiActions.removeDisplayListener(drivers, dlist));
-    drivers.getDriver("DisplayDriver").addDisplayistener(dlist);
-  }
-
-  pause(drivers) {
-    this.paused = true;
   }
 
   leave(drivers) {
     this.ui.unsubscribe(drivers);
-    this.world.destroy(drivers);
-  }
-
-  applyFogMode() {
-    if (this.fogMode==0) {
-      this.worldComponent.setFog(Fog.linear(WorldApp01.FOG_COLOR, 10, 110));
-    }
-    else if (this.fogMode==1) {
-      this.worldComponent.setFog(Fog.exponential(WorldApp01.FOG_COLOR, 5, 0.03));
-    }
-    else if (this.fogMode==2) {
-      this.worldComponent.setFog(Fog.exponentialSquared(WorldApp01.FOG_COLOR, 0, 0.02));
-    }
-    else {
-      this.worldComponent.setFog(null);
-    }
-  }
-
-  getFogModeName() {
-    if (this.fogMode==0) {
-      return "Fog: Linear";
-    }
-    else if (this.fogMode==1) {
-      return "Fog: Exponential";
-    }
-    else if (this.fogMode==2) {
-      return "Fog: Exp Squared";
-    }
-    else {
-      return "Fog: Off";
-    }
-  }
-
-  createStaticShape(id, modelId, shape, pos, rotY, size, materialId) {
-    let collider = ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(shape).setMaterialId(materialId);
-    if (shape.equals(ColliderShape.SPHERE)) {
-      collider.setRadius(size.x());
-    }
-    else {
-      collider.setSize(size);
-    }
-    return Actor.create(id).setName(id).addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(pos).rotate(rotY, Vec3.create(0, 1, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(modelId).setTransform(Mat44.scale(size.x(), size.y(), size.z()))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(collider);
-  }
-
-  createConvexShape(id, modelId, hull, pos, rotY, materialId) {
-    return Actor.create(id).setName(id).addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(pos).rotate(rotY, Vec3.create(0, 1, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(modelId)).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true)).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.CONVEX).setConvexHull(hull).setMaterialId(materialId));
-  }
-
-  isInsideHill(hills, x, z, padding) {
-    for (let hill of hills) {
-      let dx = x-hill.x();
-      let dz = z-hill.y();
-      let r = hill.z()+padding;
-      if (dx*dx+dz*dz<r*r) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  static hillHull(r, h, rings, segs) {
-    let points = new ArrayList();
-    points.add(Vec3.create(0, h, 0));
-    for (let i = 1; i<=rings; ++i) {
-      let k = i/rings;
-      let base = i==rings;
-      let rr = r*k;
-      let y = base?0:h*(1-k*k);
-      let offset = (i%2)*0.5;
-      for (let j = 0; j<segs; ++j) {
-        let a = 2*FMath.PI*(j+offset)/segs;
-        points.add(Vec3.create(rr*FMath.cos(a), y, rr*FMath.sin(a)));
-      }
-    }
-    return ConvexHull.create(points);
-  }
-
-  static createConvexMesh(hull) {
-    let vertices = new ArrayList();
-    let faces = new ArrayList();
-    for (let i = 0; i<hull.getFaces().size(); ++i) {
-      let face = hull.getFaces().get(i);
-      let n = hull.getFaceNormals().get(i);
-      let start = vertices.size();
-      for (let idx of face.getIndices()) {
-        let v = hull.getVertices().get(idx);
-        vertices.add(Vertex.floatValues(v.x(), v.y(), v.z(), n.x(), n.y(), n.z(), 0, 0));
-      }
-      for (let j = 1; j<face.getNumIndices()-1; ++j) {
-        faces.add(UnpackedMeshFace.triangle(start, start+j, start+j+1));
-      }
-    }
-    return UnpackedMesh.singleFrame(UnpackedMeshFrame.model(vertices), faces).toMesh();
   }
 
 }
-classRegistry.WorldApp01 = WorldApp01;
+classRegistry.UiTestApp = UiTestApp;
 
 
 // -------------------------------------
@@ -40015,7 +39432,7 @@ async function main() {
     drivers = new DriverProvider();
     resizeCanvas();
     drivers.getDriver("GraphicsDriver").init();
-    tyracornApp = TyracornScreenApp.create(BasicLoadingScreen.simpleTap("asset:packages/images.tap", "loading"), new WorldApp01());
+    tyracornApp = TyracornScreenApp.create(BasicLoadingScreen.simpleTap("asset:packages/images.tap", "loading"), new UiTestApp());
 
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('mousemove', handleMouseMove);
