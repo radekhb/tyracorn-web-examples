@@ -42148,6 +42148,22 @@ class BasicApp22 extends TyracornScreen {
   static DROP_BOX_SIZE = 0.8;
   static DROP_HEIGHT = 3;
   static DROP_REST_TIME = 1.8;
+  static FIREBALL_START = Vec3.create(-4.2, 1.2, 1.2);
+  static FIREBALL_DIR = Vec3.BACKWARD;
+  static FIREBALL_WALL_POS = Vec3.create(-4.2, 1.25, -5);
+  static FIREBALL_SPEED = 7;
+  static FIREBALL_RADIUS = 0.2;
+  static FIREBALL_INTERVAL = 1.8;
+  static CHARACTER_POS = Vec3.create(8.6, 0, -1);
+  static CHARACTER_HIDDEN = 0;
+  static CHARACTER_GATHERING = 1;
+  static CHARACTER_PRESENT = 2;
+  static CHARACTER_VANISHING = 3;
+  static CHARACTER_HIDDEN_TIME = 1.5;
+  static CHARACTER_GATHERING_TIME = 1.1;
+  static CHARACTER_MIN_STAY_TIME = 5;
+  static CHARACTER_MAX_STAY_TIME = 10;
+  static CHARACTER_TRANSITION_TIME = 0.3;
   world;
   inputs = InputCache.create();
   emitters = new ArrayList();
@@ -42157,6 +42173,24 @@ class BasicApp22 extends TyracornScreen {
   dustEmitter;
   dropLanded = false;
   nextDrop = 0;
+  fireballTransform;
+  fireballCore;
+  fireballTrail;
+  explosionEmitters = new ArrayList();
+  scorchEmitter;
+  fireballFlying = false;
+  nextFireball = 1;
+  characterTransform;
+  characterModel;
+  auraEmitters = new ArrayList();
+  gatherEmitter;
+  flashEmitter;
+  sparkleEmitter;
+  characterState = BasicApp22.CHARACTER_HIDDEN;
+  characterStateTime = 0;
+  characterStateDuration = 0.5;
+  characterAngle = 0;
+  shadowEmitters = new ArrayList();
   shadows = true;
   ui;
   gamePad;
@@ -42190,12 +42224,7 @@ class BasicApp22 extends TyracornScreen {
     if (!this.paused) {
       this.inputs.put("moveDir", this.gamePad.getLeftDir());
       this.inputs.put("rotDir", this.gamePad.getRightDir());
-      this.nextHit = this.nextHit-dt;
-      if (this.nextHit<=0) {
-        this.hitBag();
-      }
-      this.world.move(dt, this.inputs);
-      this.moveDropBox(dt);
+      this.moveScene(dt);
     }
     this.world.render(RenderRequest.NORMAL);
     let count = 0;
@@ -42219,6 +42248,7 @@ class BasicApp22 extends TyracornScreen {
     let assets = drivers.getDriver("AssetManager");
     Fonts.prepareScaledFonts(assets, Dut.set(10, 12, 14, 16, 18, 20, 22, 24, 26, 30));
     assets.put(TextureId.of("puff"), this.createPuffTexture(64));
+    assets.put(TextureId.of("ring"), this.createRingTexture(128));
     assets.put(MeshId.of("box"), BoxMeshFactory.modelBox());
     assets.put(PhysicalMaterialId.of("no-bounce"), PhysicalMaterial.simple(0, 0.8));
     assets.put(MaterialId.of("ground"), Material.fromColors(Rgb.create(0.03, 0.035, 0.045), Rgb.create(0.09, 0.1, 0.12), Rgb.gray(0.02), 8));
@@ -42233,12 +42263,19 @@ class BasicApp22 extends TyracornScreen {
     this.world.actors().add(ActorId.ROOT, Actor.create("world").setName("world").addComponent(WorldComponent.create(ComponentKey.WORLD).setGravity(Vec3.create(0, -9.81, 0)).setBoundary(Aabb3.create(-30, -30, -30, 30, 30, 30))));
     this.world.actors().add(ActorId.ROOT, this.createBox("ground", "ground", Vec3.create(0, -0.5, 0), Vec3.create(24, 1, 16)));
     this.world.actors().add(ActorId.ROOT, Actor.create("light").setName("light").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(6, 12, 8), Vec3.create(0, 0, 0), Vec3.create(1, 0, 0))).addComponent(LightComponent.create(ComponentKey.LIGHT_1).setType(LightType.DIRECTIONAL).setShadow(true).setShadowMapStrategy(ShadowMapStrategy.createCascade()).setAmbient(Rgb.gray(0.5)).setDiffuse(Rgb.gray(0.7)).setSpecular(Rgb.WHITE)));
-    this.world.actors().add(ActorId.ROOT, Actor.create("camera").setName("camera").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(0, 3.2, 8), Vec3.create(0.0, 1.0, 0.0), Vec3.create(0, 1, 0))).addComponent(CameraComponent.create(ComponentKey.CAMERA).setPersp(FMath.toRadians(60), 1, 0.5, 60.0)).addComponent(FreeCameraBehavior.create(ComponentKey.random(), "moveDir", "rotDir", 5, 1)).addComponent(CameraFovyComponent.create(ComponentKey.CAMERA_FOVY)));
+    this.world.actors().add(ActorId.ROOT, Actor.create("camera").setName("camera").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(0, 5, 9), Vec3.create(0.0, 0.8, 0.0), Vec3.create(0, 1, 0))).addComponent(CameraComponent.create(ComponentKey.CAMERA).setPersp(FMath.toRadians(60), 1, 0.5, 60.0)).addComponent(FreeCameraBehavior.create(ComponentKey.random(), "moveDir", "rotDir", 5, 1)).addComponent(CameraFovyComponent.create(ComponentKey.CAMERA_FOVY)));
     this.createFire(Vec3.create(-6, 0, 0));
     this.createSmoke(Vec3.create(-2.2, 0, 0));
     this.createRain();
     this.createBlood();
     this.createLandingDust();
+    this.createFireball();
+    this.createCharacter();
+    for (let emitter of this.emitters) {
+      if (emitter.isCastShadows()) {
+        this.shadowEmitters.add(emitter);
+      }
+    }
     this.ui = StretchUi.create(PlayUis.createUiSizeFnc()).setStyler(PlayUis.createDefaultStyler());
     this.gamePad = GamePad.create(drivers);
     this.ui.addComponent(this.gamePad);
@@ -42250,7 +42287,7 @@ class BasicApp22 extends TyracornScreen {
     let shadowsBtn = Button.create().addTrait(UiComponentTrait.M).setRegionFnc(UiRegionFncs.leftTop(10, 50, 150, 30)).setText("Shadows: On");
     shadowsBtn.addOnClickAction((evt) => {
   this.shadows = !this.shadows;
-  for (let emitter of this.emitters) {
+  for (let emitter of this.shadowEmitters) {
     emitter.setCastShadows(this.shadows);
   }
   shadowsBtn.setText(this.shadows?"Shadows: On":"Shadows: Off");
@@ -42357,6 +42394,158 @@ class BasicApp22 extends TyracornScreen {
     }
   }
 
+  createFireball() {
+    this.world.actors().add(ActorId.ROOT, this.createBox("cannon", "metal", BasicApp22.FIREBALL_START.subScaled(BasicApp22.FIREBALL_DIR, 0.6), Vec3.create(0.4, 0.4, 0.4)));
+    this.world.actors().add(ActorId.ROOT, this.createBox("cannon-stand", "metal", BasicApp22.FIREBALL_START.subScaled(BasicApp22.FIREBALL_DIR, 0.6).add(0, -0.7, 0), Vec3.create(0.12, 1, 0.12)));
+    this.world.actors().add(ActorId.ROOT, this.createBox("fireball-wall", "bag", BasicApp22.FIREBALL_WALL_POS, Vec3.create(3, 2.5, 0.4)));
+    this.fireballCore = ParticleEmitterComponent.create(ComponentKey.PARTICLE_EMITTER_1).setMaxParticles(200).setEmitting(false).setRate(220).setSpace(ParticleSpace.LOCAL).setShape(ParticleEmitterShape.SPHERE).setShapeRadius(0.1).setLifetime(0.15, 0.3).setSpeed(0.1, 0.5).setSize(0.35, 0.55).setRotation(0, FMath.PI*2).setRotationSpeed(-5, 5).setTextureSheet(TextureId.of("puff"), 2, 2, 0).setBlendType(BlendType.ADDITIVE).setSizeOverLifetime(ParticleCurve.linear(1, 0.5)).setColorOverLifetime(ParticleGradient.create(Rgba.create(1, 0.55, 0.15, 0.5)).withKey(1, Rgba.create(1, 0.1, 0, 0)));
+    this.fireballTrail = ParticleEmitterComponent.create(ComponentKey.PARTICLE_EMITTER_2).setMaxParticles(400).setEmitting(false).setRate(260).setShape(ParticleEmitterShape.SPHERE).setShapeRadius(0.1).setLifetime(0.25, 0.7).setSpeed(0.1, 0.5).setInheritVelocity(0.12).setSize(0.2, 0.4).setRotation(0, FMath.PI*2).setGravity(Vec3.create(0, 0.8, 0)).setTurbulence(4, 4).setTextureSheet(TextureId.of("puff"), 2, 2, 0).setBlendType(BlendType.ADDITIVE).setSizeOverLifetime(ParticleCurve.linear(1, 0.2)).setColorOverLifetime(ParticleGradient.create(Rgba.create(1, 0.35, 0.06, 0.4)).withKey(0.5, Rgba.create(0.9, 0.1, 0.01, 0.25)).withKey(1, Rgba.create(0.3, 0.01, 0, 0)));
+    this.fireballTransform = TransformComponent.create(ComponentKey.TRANSFORM).setPos(BasicApp22.FIREBALL_START);
+    this.world.actors().add(ActorId.ROOT, Actor.create("fireball").setName("fireball").addComponent(this.fireballTransform).addComponent(this.fireballCore).addComponent(this.fireballTrail));
+    this.emitters.add(this.fireballCore);
+    this.emitters.add(this.fireballTrail);
+    let smoke = ParticleEmitterComponent.create(ComponentKey.PARTICLE_EMITTER_1).setMaxParticles(100).setEmitting(false).setShape(ParticleEmitterShape.HEMISPHERE).setShapeRadius(0.3).setLifetime(0.8, 1.8).setSpeed(0.5, 2).setDrag(2.5).setGravity(Vec3.create(0, 1.5, 0)).setSize(0.5, 0.9).setRotation(0, FMath.PI*2).setRotationSpeed(-1, 1).setTextureSheet(TextureId.of("puff"), 2, 2, 0).setColor(Rgba.gray(0.04), Rgba.gray(0.12)).setLit(true).setCastShadows(true).setShadowOpacity(0.5).setSizeOverLifetime(ParticleCurve.create(0.4).withKey(0.3, 0.9).withKey(1, 1.3)).setColorOverLifetime(ParticleGradient.create(Rgba.create(1, 1, 1, 0)).withKey(0.15, Rgba.create(1, 1, 1, 0)).withKey(0.4, Rgba.create(1, 1, 1, 0.3)).withKey(1, Rgba.create(1, 1, 1, 0)));
+    let flames = ParticleEmitterComponent.create(ComponentKey.PARTICLE_EMITTER_2).setMaxParticles(200).setEmitting(false).setShape(ParticleEmitterShape.HEMISPHERE).setShapeRadius(0.15).setLifetime(0.2, 0.6).setSpeed(1, 5).setDrag(5).setSize(0.4, 0.9).setRotation(0, FMath.PI*2).setRotationSpeed(-2, 2).setTextureSheet(TextureId.of("puff"), 2, 2, 0).setBlendType(BlendType.ADDITIVE).setSizeOverLifetime(ParticleCurve.create(0.4).withKey(0.3, 1).withKey(1, 0.6)).setColorOverLifetime(ParticleGradient.create(Rgba.create(1, 0.6, 0.2, 0.6)).withKey(0.4, Rgba.create(1, 0.2, 0.02, 0.35)).withKey(1, Rgba.create(0.3, 0.01, 0, 0)));
+    let sparks = ParticleEmitterComponent.create(ComponentKey.PARTICLE_EMITTER_3).setMaxParticles(200).setEmitting(false).setShape(ParticleEmitterShape.HEMISPHERE).setShapeRadius(0.1).setLifetime(0.6, 1.6).setSpeed(2, 7).setGravity(Vec3.create(0, -9.81, 0)).setSize(0.02, 0.04).setAlignment(ParticleAlignment.VELOCITY).setStretch(0.03).setSoftness(0.6).setBlendType(BlendType.ADDITIVE).setCollisionMode(ParticleCollisionMode.BOUNCE).setBounce(0.45, 0.3).setColorOverLifetime(ParticleGradient.create(Rgba.create(1, 0.7, 0.3, 1)).withKey(0.5, Rgba.create(1, 0.25, 0.03, 1)).withKey(1, Rgba.create(0.5, 0.02, 0, 0)));
+    this.scorchEmitter = ParticleEmitterComponent.create(ComponentKey.random()).setMaxParticles(10).setEmitting(false).setLifetime(1, 1).setSpeed(10, 10).setSize(1.3, 1.6).setRotation(0, FMath.PI*2).setTextureSheet(TextureId.of("puff"), 2, 2, 0).setBlendType(BlendType.MULTIPLICATIVE).setColor(Rgba.create(0.01, 0.01, 0.01, 1), Rgba.create(0.03, 0.02, 0.02, 1)).setCollisionMode(ParticleCollisionMode.STICK).setRestLifetime(4, 4).setRestColorOverLifetime(ParticleGradient.create(Rgba.WHITE).withKey(0.5, Rgba.WHITE).withKey(1, Rgba.create(1, 1, 1, 0)));
+    this.world.actors().add(ActorId.ROOT, Actor.create("explosion").setName("explosion").addComponent(TransformComponent.create(ComponentKey.TRANSFORM)).addComponent(smoke).addComponent(flames).addComponent(sparks).addComponent(this.scorchEmitter));
+    this.explosionEmitters.add(smoke);
+    this.explosionEmitters.add(flames);
+    this.explosionEmitters.add(sparks);
+    this.emitters.addAll(this.explosionEmitters);
+    this.emitters.add(this.scorchEmitter);
+  }
+
+  createCharacter() {
+    this.characterTransform = TransformComponent.create(ComponentKey.TRANSFORM).setPos(BasicApp22.CHARACTER_POS);
+    this.characterModel = ModelComponent.create(ComponentKey.MODEL_1).setModelId(ModelId.of("bag"));
+    this.showCharacter(false);
+    this.world.actors().add(ActorId.ROOT, Actor.create("character").setName("character").addComponent(this.characterTransform).addComponent(this.characterModel));
+    let motes = ParticleEmitterComponent.create(ComponentKey.PARTICLE_EMITTER_1).setMaxParticles(400).setRate(130).setEmitting(false).setSpace(ParticleSpace.LOCAL).setShape(ParticleEmitterShape.CIRCLE).setShapeShell(true).setShapeRadius(0.7).setLifetime(1.2, 2.2).setSpeed(0.5, 1.1).setSize(0.05, 0.12).setBlendType(BlendType.ADDITIVE).setColor(Rgba.create(0.1, 0.5, 1, 1), Rgba.create(0.5, 0.1, 1, 1)).setSizeOverLifetime(ParticleCurve.linear(1, 0.3)).setColorOverLifetime(ParticleGradient.create(Rgba.create(1, 1, 1, 0)).withKey(0.15, Rgba.WHITE).withKey(0.7, Rgba.WHITE).withKey(1, Rgba.create(1, 1, 1, 0)));
+    let glow = ParticleEmitterComponent.create(ComponentKey.PARTICLE_EMITTER_2).setMaxParticles(100).setRate(35).setEmitting(false).setSpace(ParticleSpace.LOCAL).setShape(ParticleEmitterShape.CIRCLE).setShapeRadius(0.5).setLifetime(1, 1.8).setSpeed(0.5, 1).setSize(0.5, 0.9).setRotation(0, FMath.PI*2).setRotationSpeed(-1, 1).setTextureSheet(TextureId.of("puff"), 2, 2, 0).setBlendType(BlendType.ADDITIVE).setColor(Rgba.create(0.02, 0.15, 0.6, 1), Rgba.create(0.15, 0.03, 0.6, 1)).setColorOverLifetime(ParticleGradient.create(Rgba.create(1, 1, 1, 0)).withKey(0.3, Rgba.create(1, 1, 1, 0.22)).withKey(1, Rgba.create(1, 1, 1, 0)));
+    let rings = ParticleEmitterComponent.create(ComponentKey.PARTICLE_EMITTER_3).setMaxParticles(10).setRate(1.2).setEmitting(false).setSpace(ParticleSpace.LOCAL).setLifetime(2, 2).setSpeed(0, 0).setSize(2.6, 2.6).setAlignment(ParticleAlignment.HORIZONTAL).setTexture(TextureId.of("ring")).setBlendType(BlendType.ADDITIVE).setColor(Rgba.create(0.1, 0.4, 1, 1), Rgba.create(0.3, 0.2, 1, 1)).setSizeOverLifetime(ParticleCurve.linear(0.2, 1)).setColorOverLifetime(ParticleGradient.create(Rgba.create(1, 1, 1, 0)).withKey(0.2, Rgba.create(1, 1, 1, 0.9)).withKey(1, Rgba.create(1, 1, 1, 0)));
+    this.world.actors().add(ActorId.of("character"), Actor.create("aura").setName("aura").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).setPos(0, 0.03, 0)).addComponent(AutoRotateComponent.create(ComponentKey.AUTO_ROTATE).setAngularVelocity(Vec3.create(0, 2.5, 0))).addComponent(motes).addComponent(glow).addComponent(rings));
+    this.auraEmitters.add(motes);
+    this.auraEmitters.add(glow);
+    this.auraEmitters.add(rings);
+    this.emitters.addAll(this.auraEmitters);
+    this.gatherEmitter = ParticleEmitterComponent.create(ComponentKey.PARTICLE_EMITTER_1).setMaxParticles(300).setEmitting(false).setRate(200).setShape(ParticleEmitterShape.SPHERE).setShapeShell(true).setShapeRadius(1.6).setLifetime(0.5, 0.5).setSpeed(-3, -2.6).setSize(0.03, 0.06).setAlignment(ParticleAlignment.VELOCITY).setStretch(0.07).setBlendType(BlendType.ADDITIVE).setColor(Rgba.create(0.1, 0.5, 1, 1), Rgba.create(0.6, 0.15, 1, 1)).setColorOverLifetime(ParticleGradient.linear(Rgba.create(1, 1, 1, 0), Rgba.WHITE));
+    this.flashEmitter = ParticleEmitterComponent.create(ComponentKey.PARTICLE_EMITTER_2).setMaxParticles(10).setEmitting(false).setLifetime(0.4, 0.4).setSpeed(0, 0).setSize(1.9, 1.9).setBlendType(BlendType.ADDITIVE).setColor(Rgba.create(0.35, 0.6, 1, 1), Rgba.create(0.6, 0.45, 1, 1)).setSizeOverLifetime(ParticleCurve.create(0.3).withKey(0.2, 1).withKey(1, 0.5)).setColorOverLifetime(ParticleGradient.linear(Rgba.WHITE, Rgba.create(1, 1, 1, 0)));
+    this.sparkleEmitter = ParticleEmitterComponent.create(ComponentKey.PARTICLE_EMITTER_3).setMaxParticles(400).setEmitting(false).setShape(ParticleEmitterShape.BOX).setShapeSize(Vec3.create(0.5, 1.6, 0.5)).setShapeAngle(FMath.PI).setLifetime(0.6, 1.8).setSpeed(0.5, 2.5).setDrag(2.5).setGravity(Vec3.create(0, 0.8, 0)).setTurbulence(4, 2).setSize(0.04, 0.1).setBlendType(BlendType.ADDITIVE).setColor(Rgba.create(0.15, 0.55, 1, 1), Rgba.create(0.65, 0.2, 1, 1)).setSizeOverLifetime(ParticleCurve.linear(1, 0.2)).setColorOverLifetime(ParticleGradient.create(Rgba.WHITE).withKey(0.5, Rgba.WHITE).withKey(1, Rgba.create(1, 1, 1, 0)));
+    this.world.actors().add(ActorId.of("character"), Actor.create("teleport").setName("teleport").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).setPos(0, 0.8, 0)).addComponent(this.gatherEmitter).addComponent(this.flashEmitter).addComponent(this.sparkleEmitter));
+    this.emitters.add(this.gatherEmitter);
+    this.emitters.add(this.flashEmitter);
+    this.emitters.add(this.sparkleEmitter);
+  }
+
+  moveScene(dt) {
+    this.nextHit = this.nextHit-dt;
+    if (this.nextHit<=0) {
+      this.hitBag();
+    }
+    this.moveFireball(dt);
+    this.moveCharacter(dt);
+    this.world.move(dt, this.inputs);
+    this.moveDropBox(dt);
+  }
+
+  moveFireball(dt) {
+    if (!this.fireballFlying) {
+      this.nextFireball = this.nextFireball-dt;
+      if (this.nextFireball<=0) {
+        this.fireballFlying = true;
+        this.fireballCore.setEmitting(true);
+        this.fireballTrail.setEmitting(true);
+      }
+      return ;
+    }
+    let dist = FMath.min(BasicApp22.FIREBALL_SPEED*dt, BasicApp22.FIREBALL_RADIUS);
+    this.fireballTransform.move(BasicApp22.FIREBALL_DIR.scale(dist));
+    let pos = this.fireballTransform.getPos();
+    let hit = !this.world.collisions().getVolumeIntersections(CollisionSphere.create(pos, BasicApp22.FIREBALL_RADIUS), CollisionVolumeDetectionProfile.create().withLayer(CollisionLayer.PROJECTILE)).isEmpty();
+    if (hit) {
+      for (let emitter of this.explosionEmitters) {
+        emitter.emitAt(50, pos, BasicApp22.FIREBALL_DIR.scale(-1));
+      }
+      this.scorchEmitter.emitAt(1, pos, BasicApp22.FIREBALL_DIR);
+      this.fireballFlying = false;
+      this.nextFireball = BasicApp22.FIREBALL_INTERVAL;
+      this.fireballCore.setEmitting(false).clear();
+      this.fireballTrail.setEmitting(false);
+      this.fireballTransform.setPos(BasicApp22.FIREBALL_START);
+    }
+  }
+
+  moveCharacter(dt) {
+    this.characterStateTime = this.characterStateTime+dt;
+    let stateEnd = this.characterStateTime>=this.characterStateDuration;
+    if (this.characterState==BasicApp22.CHARACTER_HIDDEN) {
+      if (stateEnd) {
+        this.characterAngle = Randoms.nextFloat(0, FMath.PI*2);
+        this.placeCharacter();
+        this.gatherEmitter.setEmitting(true);
+        this.startCharacterState(BasicApp22.CHARACTER_GATHERING, BasicApp22.CHARACTER_GATHERING_TIME);
+      }
+    }
+    else if (this.characterState==BasicApp22.CHARACTER_GATHERING) {
+      if (stateEnd) {
+        this.gatherEmitter.setEmitting(false);
+        this.flashEmitter.emit(1);
+        this.sparkleEmitter.emit(100);
+        this.setAuraEmitting(true);
+        this.setCharacterSize(0.01, 0.01);
+        this.showCharacter(true);
+        this.startCharacterState(BasicApp22.CHARACTER_PRESENT, Randoms.nextFloat(BasicApp22.CHARACTER_MIN_STAY_TIME, BasicApp22.CHARACTER_MAX_STAY_TIME));
+      }
+    }
+    else if (this.characterState==BasicApp22.CHARACTER_PRESENT) {
+      let k = FMath.clamp(this.characterStateTime/BasicApp22.CHARACTER_TRANSITION_TIME, 0.01, 1);
+      this.setCharacterSize(k, k);
+      this.characterAngle = this.characterAngle+0.8*dt;
+      this.placeCharacter();
+      if (stateEnd) {
+        this.setAuraEmitting(false);
+        this.sparkleEmitter.emit(150);
+        this.startCharacterState(BasicApp22.CHARACTER_VANISHING, BasicApp22.CHARACTER_TRANSITION_TIME);
+      }
+    }
+    else {
+      let k = FMath.clamp(this.characterStateTime/BasicApp22.CHARACTER_TRANSITION_TIME, 0, 1);
+      this.setCharacterSize(FMath.max(1-k, 0.01), 1+0.6*k);
+      if (stateEnd) {
+        this.showCharacter(false);
+        this.flashEmitter.emit(1);
+        this.startCharacterState(BasicApp22.CHARACTER_HIDDEN, BasicApp22.CHARACTER_HIDDEN_TIME);
+      }
+    }
+  }
+
+  startCharacterState(state, stateDuration) {
+    this.characterState = state;
+    this.characterStateTime = 0;
+    this.characterStateDuration = stateDuration;
+  }
+
+  placeCharacter() {
+    this.characterTransform.setPos(BasicApp22.CHARACTER_POS.add(FMath.cos(this.characterAngle), 0, FMath.sin(this.characterAngle)));
+    this.characterTransform.setRot(Quaternion.rotY(-this.characterAngle));
+  }
+
+  showCharacter(show) {
+    this.characterModel.setVisible(show);
+    this.characterModel.setCastShadows(show);
+  }
+
+  setCharacterSize(width, height) {
+    this.characterModel.setTransform(Mat44.trans(0, 0.8*height, 0).mul(Mat44.scale(0.5*width, 1.6*height, 0.5*width)));
+  }
+
+  setAuraEmitting(auraEmitting) {
+    for (let emitter of this.auraEmitters) {
+      emitter.setEmitting(auraEmitting);
+    }
+  }
+
   createBox(id, modelId, pos, size) {
     return Actor.create(id).setName(id).addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(pos)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(ModelId.of(modelId)).setTransform(Mat44.scale(size.x(), size.y(), size.z()))).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(size).setMaterialId(PhysicalMaterialId.of("no-bounce"))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true));
   }
@@ -42388,6 +42577,23 @@ class BasicApp22 extends TyracornScreen {
       }
     }
     return Texture.rgbaFloatPixels(width, width, pixels).toFormat(TextureFormat.UNSIGNED_BYTE);
+  }
+
+  createRingTexture(size) {
+    let pixels = [];
+    for (let y = 0; y<size; ++y) {
+      for (let x = 0; x<size; ++x) {
+        let u = (x+0.5)/size*2-1;
+        let v = (y+0.5)/size*2-1;
+        let dist = FMath.sqrt(u*u+v*v);
+        let line = FMath.clamp(1-FMath.abs(dist-0.85)/0.04, 0, 1);
+        let around = FMath.clamp(1-FMath.abs(dist-0.85)/0.14, 0, 1);
+        let dash = FMath.sin(FMath.atan2(v, u)*12)>0&&dist>0.66&&dist<0.74?0.6:0;
+        let alpha = FMath.clamp(line+0.4*around*around+dash, 0, 1);
+        pixels[y*size+x] = Rgba.create(1, 1, 1, alpha);
+      }
+    }
+    return Texture.rgbaFloatPixels(size, size, pixels).toFormat(TextureFormat.UNSIGNED_BYTE);
   }
 
 }
