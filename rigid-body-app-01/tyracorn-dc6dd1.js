@@ -7,7 +7,7 @@ let tyracornApp;
 let drivers;
 let appLoadingFutures;  // List<Future<?>>
 let time = 0.0;
-const basePath = "/tyracorn-web-examples/basic-app-10";
+const basePath = "/tyracorn-web-examples/rigid-body-app-01";
 const assetsDirName = "/assets-40d32e";
 const localStoragePrefix = "app.";
 let mouseDown = false;
@@ -4790,6 +4790,31 @@ class WebglShader {
     }
 
     /**
+     * Sets uniform vector with 2 integers.
+     * 
+     * @param {String} name uniform name
+     * @param {Number} x first value
+     * @param {Number} y second value
+     */
+    setUniformInt2(name, x, y) {
+        const loc = gl.getUniformLocation(this.id, name);
+        gl.uniform2i(loc, x, y);
+    }
+
+    /**
+     * Sets uniform vector with 3 floats.
+     * 
+     * @param {String} name uniform name
+     * @param {Number} x first value
+     * @param {Number} y second value
+     * @param {Number} z third value
+     */
+    setUniformFloat3(name, x, y, z) {
+        const loc = gl.getUniformLocation(this.id, name);
+        gl.uniform3f(loc, x, y, z);
+    }
+
+    /**
      * Sets uniform vector (Vec3).
      * 
      * @param {String} name uniform name
@@ -5943,6 +5968,312 @@ class WebglSceneRenderer {
     }
 }
 /**
+ * Draws particle batches by instancing. This holds the vertex buffers and it is shared by particle and shadow map renderers.
+ * Assumes WebGL context 'gl' is available globally.
+ */
+class WebglParticleDrawer {
+    /**
+     * Texture unit for the particle texture.
+     */
+    static TEXTURE_OFFSET = 0;
+
+    /**
+     * Constructor.
+     */
+    constructor() {
+        this.refProvider = null;
+        this.defaultTexture = null;
+        this.vao = null;
+        this.quadVbo = null;
+        this.instanceVbo = null;
+        this.buffer = new Float32Array(ParticleBatch.INSTANCE_SIZE * 1024);
+    }
+
+    /**
+     * Guards this object to be consistent.
+     */
+    guardInvariants() {
+        if (!this.refProvider) {
+            throw new Error("refProvider cannot be null");
+        }
+        if (!this.defaultTexture) {
+            throw new Error("defaultTexture cannot be null");
+        }
+    }
+
+    /**
+     * Creates buffers.
+     */
+    init() {
+        this.vao = gl.createVertexArray();
+        this.quadVbo = gl.createBuffer();
+        this.instanceVbo = gl.createBuffer();
+        gl.bindVertexArray(this.vao);
+
+        // triangle strip
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.quadVbo);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, 0.5]), gl.STATIC_DRAW);
+        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 2 * 4, 0);
+        gl.enableVertexAttribArray(0);
+
+        // instances
+        const stride = ParticleBatch.INSTANCE_SIZE * 4;
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceVbo);
+        gl.vertexAttribPointer(1, 4, gl.FLOAT, false, stride, 0);
+        gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, 4 * 4);
+        gl.vertexAttribPointer(3, 4, gl.FLOAT, false, stride, 8 * 4);
+        gl.vertexAttribPointer(4, 3, gl.FLOAT, false, stride, 12 * 4);
+        for (let i = 1; i <= 4; ++i) {
+            gl.enableVertexAttribArray(i);
+            gl.vertexAttribDivisor(i, 1);
+        }
+        gl.bindVertexArray(null);
+    }
+
+    /**
+     * Draws the batch. Shader must be already in use, with the camera uniforms set.
+     *
+     * @param {WebglShader} shader shader
+     * @param {ParticleBatch} batch batch
+     */
+    draw(shader, batch) {
+        const num = batch.getNumParticles();
+        if (num === 0) {
+            return;
+        }
+
+        // texture
+        shader.setUniformInt("textured", batch.hasTexture() ? 1 : 0);
+        shader.setUniformInt("particleTexture", WebglParticleDrawer.TEXTURE_OFFSET);
+        shader.setUniformInt2("sheetSize", batch.getNumColumns(), batch.getNumRows());
+        shader.setUniformFloat("softness", batch.getSoftness());
+        gl.activeTexture(gl.TEXTURE0 + WebglParticleDrawer.TEXTURE_OFFSET);
+        if (batch.hasTexture()) {
+            const ref = this.refProvider.getTextureRef(batch.getTexture());
+            // float textures cannot be filtered in webgl
+            const filter = ref.getTexture().getFormat().equals(TextureFormat.FLOAT) ? gl.NEAREST : gl.LINEAR;
+            gl.bindTexture(gl.TEXTURE_2D, ref.getTextureId());
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+        } else {
+            gl.bindTexture(gl.TEXTURE_2D, this.defaultTexture.getTextureId());
+        }
+
+        // instances, new storage in every call, so driver doesn't need to wait till the previous one is processed
+        const size = num * ParticleBatch.INSTANCE_SIZE;
+        if (this.buffer.length < size) {
+            this.buffer = new Float32Array(size * 2);
+        }
+        const data = batch.getData();
+        for (let i = 0; i < size; ++i) {
+            this.buffer[i] = data[i];
+        }
+        gl.bindVertexArray(this.vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceVbo);
+        gl.bufferData(gl.ARRAY_BUFFER, this.buffer, gl.STREAM_DRAW, 0, size);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, num);
+        gl.bindVertexArray(null);
+    }
+
+    /**
+     * Disposes buffers from the graphic card. This object cannot be used after this.
+     */
+    dispose() {
+        gl.deleteBuffer(this.quadVbo);
+        gl.deleteBuffer(this.instanceVbo);
+        gl.deleteVertexArray(this.vao);
+    }
+
+    /**
+     * Creates new instance.
+     *
+     * @param {GlRefProvider} refProvider provider for gl references
+     * @param {WebglTextureRef} defaultTexture texture to bind if there is nothing else
+     * @returns {WebglParticleDrawer} created object
+     */
+    static create(refProvider, defaultTexture) {
+        const res = new WebglParticleDrawer();
+        res.refProvider = refProvider;
+        res.defaultTexture = defaultTexture;
+        res.guardInvariants();
+        res.init();
+        return res;
+    }
+}
+/**
+ * WebGL implementation of the particle renderer.
+ * Assumes WebGL context 'gl' is available globally.
+ */
+class WebglParticleRenderer {
+    /**
+     * Maximum number of lights.
+     * This has to be synchronized with relevant shader program.
+     */
+    static MAX_LIGHTS = 12;
+
+    /**
+     * Constructor.
+     */
+    constructor() {
+        this.refProvider = null;
+        this.shader = null;
+        this.drawer = null;
+    }
+
+    /**
+     * Guards this object to be consistent.
+     */
+    guardInvariants() {
+        if (!this.refProvider) {
+            throw new Error("refProvider cannot be null");
+        }
+        if (!this.shader) {
+            throw new Error("shader cannot be null");
+        }
+        if (!this.drawer) {
+            throw new Error("drawer cannot be null");
+        }
+    }
+
+    /**
+     * Starts the renderer.
+     *
+     * @param {SceneEnvironment} environment environment
+     */
+    start(environment) {
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.LESS);
+        gl.depthMask(false);
+        gl.disable(gl.CULL_FACE);
+        gl.enable(gl.BLEND);
+        const vp = this.refProvider.getScreenViewport();
+        gl.viewport(vp.x, vp.y, vp.width, vp.height);
+
+        const camera = environment.getCamera();
+        const shader = this.shader;
+        shader.use();
+        shader.setUniformMat44("viewMat", camera.getView());
+        shader.setUniformMat44("projMat", camera.getProj());
+        shader.setUniformVec3("viewPos", camera.getPos());
+        shader.setUniformFloat("gamma", environment.getGamma());
+        shader.setUniformInt("shadowPass", 0);
+
+        // fog
+        const fog = environment.getFog();
+        if (fog === null) {
+            shader.setUniformInt("fogType", 0);
+        } else {
+            shader.setUniformInt("fogType", this.fogTypeToInternal(fog.getType()));
+            shader.setUniformRgb("fogColor", fog.getColor());
+            shader.setUniformFloat("fogStart", fog.getStart());
+            shader.setUniformFloat("fogEnd", fog.getEnd());
+            shader.setUniformFloat("fogDensity", fog.getDensity());
+        }
+
+        // lights
+        let numLights = 0;
+        for (const light of environment.getLights()) {
+            if (numLights >= WebglParticleRenderer.MAX_LIGHTS) {
+                throw new Error("maximum number of lights has been reached: " + WebglParticleRenderer.MAX_LIGHTS);
+            }
+            const pref = "lights[" + numLights + "].";
+            shader.setUniformRgb(pref + "ambient", light.getAmbient());
+            shader.setUniformRgb(pref + "diffuse", light.getDiffuse());
+            if (light.getType().equals(LightType.DIRECTIONAL)) {
+                shader.setUniformInt(pref + "type", 0);
+                shader.setUniformVec3(pref + "dir", light.getDir());
+            } else if (light.getType().equals(LightType.POINT) || light.getType().equals(LightType.SPOT)) {
+                shader.setUniformInt(pref + "type", 1);
+                shader.setUniformVec3(pref + "pos", light.getPos());
+                shader.setUniformFloat(pref + "range", light.getRange());
+                shader.setUniformFloat3(pref + "att", light.getAttenuation().getConstant(),
+                        light.getAttenuation().getLinear(), light.getAttenuation().getQuadratic());
+                if (light.getType().equals(LightType.SPOT)) {
+                    shader.setUniformInt(pref + "type", 2);
+                    shader.setUniformVec3(pref + "dir", light.getDir());
+                    shader.setUniformFloat(pref + "cosInTh", FMath.cos(light.getCone().getInTheta()));
+                    shader.setUniformFloat(pref + "cosOutTh", FMath.cos(light.getCone().getOutTheta()));
+                }
+            } else {
+                throw new Error("unsupported light type: " + light.getType());
+            }
+            ++numLights;
+        }
+        shader.setUniformInt("numLights", numLights);
+    }
+
+    /**
+     * Renders batch of particles.
+     *
+     * @param {ParticleBatch} batch batch
+     */
+    render(batch) {
+        const blendType = batch.getBlendType();
+        if (blendType.equals(BlendType.ALPHA)) {
+            // alpha of the canvas must stay untouched, otherwise the page background is visible through the particles
+            gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+            this.shader.setUniformInt("blendType", 0);
+        } else if (blendType.equals(BlendType.ADDITIVE)) {
+            gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+            this.shader.setUniformInt("blendType", 1);
+        } else if (blendType.equals(BlendType.MULTIPLICATIVE)) {
+            gl.blendFunc(gl.ZERO, gl.SRC_COLOR);
+            this.shader.setUniformInt("blendType", 2);
+        } else {
+            throw new Error("unsupported blend type: " + blendType);
+        }
+        this.shader.setUniformInt("lit", batch.isLit() ? 1 : 0);
+        this.drawer.draw(this.shader, batch);
+    }
+
+    /**
+     * Ends the renderer.
+     */
+    end() {
+        // depth must be writable, otherwise clearing of the depth buffer has no effect
+        gl.depthMask(true);
+        gl.enable(gl.CULL_FACE);
+        gl.disable(gl.BLEND);
+    }
+
+    /**
+     * Converts fog type to the internal number.
+     * This has to be synchronized with relevant shader program.
+     *
+     * @param {FogType} fogType fog type
+     * @returns {Number} internal number
+     */
+    fogTypeToInternal(fogType) {
+        if (fogType.equals(FogType.LINEAR)) {
+            return 1;
+        } else if (fogType.equals(FogType.EXPONENTIAL)) {
+            return 2;
+        } else if (fogType.equals(FogType.EXPONENTIAL_SQUARED)) {
+            return 3;
+        }
+        throw new Error("unsupported fog type, implement me: " + fogType);
+    }
+
+    /**
+     * Creates new instance.
+     *
+     * @param {GlRefProvider} refProvider provider for gl references
+     * @param {WebglShader} shader shader
+     * @param {WebglParticleDrawer} drawer particle drawer
+     * @returns {WebglParticleRenderer} created object
+     */
+    static create(refProvider, shader, drawer) {
+        const res = new WebglParticleRenderer();
+        res.refProvider = refProvider;
+        res.shader = shader;
+        res.drawer = drawer;
+        res.guardInvariants();
+        return res;
+    }
+}
+/**
  * WebGL Shadow Map Renderer - JavaScript version of JoglShadowMapRenderer
  * Assumes WebGL context 'gl' is available globally.
  */
@@ -5975,6 +6306,9 @@ class WebglShadowMapRenderer {
         this.refProvider = null;
         this.shader = null;
         this.boneTexture = null;
+        this.particleShader = null;
+        this.particleDrawer = null;
+        this.lightCamera = null;
     }
 
     /**
@@ -5992,6 +6326,12 @@ class WebglShadowMapRenderer {
         }
         if (!this.boneTexture) {
             throw new Error("boneTexture cannot be null");
+        }
+        if (!this.particleShader) {
+            throw new Error("particleShader cannot be null");
+        }
+        if (!this.particleDrawer) {
+            throw new Error("particleDrawer cannot be null");
         }
     }
 
@@ -6012,6 +6352,7 @@ class WebglShadowMapRenderer {
 
         gl.bindFramebuffer(gl.FRAMEBUFFER, sbuf.getFbo());
         gl.clear(gl.DEPTH_BUFFER_BIT);
+        this.lightCamera = environment.getLightCamera();
         this.shader.use();
         this.shader.setUniformMat44("lightMat", environment.getLightCamera().getProj().mul(environment.getLightCamera().getView()));
         this.shader.setUniformInt("boneTexture", WebglShadowMapRenderer.BONE_TEXTURE_OFFSET);
@@ -6035,6 +6376,8 @@ class WebglShadowMapRenderer {
             for (const part of arguments[0].getParts()) {
                 this.renderMesh(part.getMesh(), arguments[1], arguments[2], arguments[3], part.getMaterial());
             }
+        } else if (arguments.length === 1 && arguments[0] instanceof ParticleBatch) {
+            this.renderParticles(arguments[0]);
         } else {
             throw "unsupported arguments for rendering, implement me";
         }
@@ -6195,6 +6538,29 @@ class WebglShadowMapRenderer {
     }
 
     /**
+     * Renders batch of particles.
+     * 
+     * @param {ParticleBatch} batch batch
+     */
+    renderParticles(batch) {
+        if (batch.getNumParticles() === 0) {
+            return;
+        }
+        gl.disable(gl.BLEND);
+        gl.disable(gl.CULL_FACE);
+        this.particleShader.use();
+        this.particleShader.setUniformMat44("viewMat", this.lightCamera.getView());
+        this.particleShader.setUniformMat44("projMat", this.lightCamera.getProj());
+        this.particleShader.setUniformVec3("viewPos", this.lightCamera.getPos());
+        this.particleShader.setUniformInt("shadowPass", 1);
+        this.particleShader.setUniformFloat("shadowOpacity", batch.getShadowOpacity());
+        this.particleDrawer.draw(this.particleShader, batch);
+        // back to the state for meshes
+        gl.enable(gl.CULL_FACE);
+        this.shader.use();
+    }
+
+    /**
      * Ends the renderer.
      */
     end() {
@@ -6208,14 +6574,18 @@ class WebglShadowMapRenderer {
      * @param {GlRefProvider} refProvider provider for gl references
      * @param {WebglShader} shader shader
      * @param {WebGLTexture} boneTexture bone data texture
+     * @param {WebglShader} particleShader shader for particles
+     * @param {WebglParticleDrawer} particleDrawer particle drawer
      * @returns {WebglShadowMapRenderer} created object
      */
-    static create(assetBank, refProvider, shader, boneTexture) {
+    static create(assetBank, refProvider, shader, boneTexture, particleShader, particleDrawer) {
         const res = new WebglShadowMapRenderer();
         res.assetBank = assetBank;
         res.refProvider = refProvider;
         res.shader = shader;
         res.boneTexture = boneTexture;
+        res.particleShader = particleShader;
+        res.particleDrawer = particleDrawer;
         res.guardInvariants();
         return res;
     }
@@ -6732,6 +7102,13 @@ class WebglGraphicsDriver {
      */
     boneTexture = null;
 
+    /**
+     * Particle drawer.
+     * 
+     * @type WebglParticleDrawer
+     */
+    particleDrawer = null;
+
     constructor() {
     }
 
@@ -6791,6 +7168,9 @@ class WebglGraphicsDriver {
 
         // Create bone data texture
         this.boneTexture = this.createBoneTexture();
+
+        // Create buffers for particles
+        this.particleDrawer = WebglParticleDrawer.create(this, this.defaultTexture);
 
         // Load shaders
         const colorShaderVertexSource = `#version 300 es
@@ -7557,11 +7937,274 @@ class WebglGraphicsDriver {
         const spriteShaderProgram = WebglUtils.loadShaderProgram(spriteShaderVertexSource, spriteShaderFragmentSource);
         const spriteShader = WebglShader.create(spriteShaderProgram);
 
+        // Keep these in sync with the desktop shaders particle-*.glsl
+        const particleShaderVertexSource = `#version 300 es
+
+            precision highp float;
+            precision highp int;
+
+            #define MAX_LIGHTS 12
+
+            #define LIGHT_DIR 0
+            #define LIGHT_POINT 1
+            #define LIGHT_SPOT 2
+
+            #define ALIGN_BILLBOARD 0
+            #define ALIGN_AXIS 1
+            #define ALIGN_PLANE 2
+            #define ALIGN_SURFACE 3
+
+            #define FOG_LINEAR 1
+            #define FOG_EXPONENTIAL 2
+            #define FOG_EXPONENTIAL_SQUARED 3
+
+            struct Light {
+                int type;
+                vec3 pos;
+                vec3 dir;
+                vec3 ambient;
+                vec3 diffuse;
+                // constant, linear, quadratic
+                vec3 att;
+                float range;
+                float cosInTh;
+                float cosOutTh;
+            };
+
+            // quad corner, [-0.5, 0.5]
+            layout (location=0) in vec2 corner;
+            // per instance data, see ParticleBatch
+            layout (location=1) in vec4 posRot;
+            layout (location=2) in vec4 axisAlign;
+            layout (location=3) in vec4 color;
+            layout (location=4) in vec3 sizeFrame;
+
+            out vec4 varColor;
+            out vec2 varCorner;
+            out vec2 varTexCoord;
+            out float varFog;
+
+            uniform mat4 viewMat;
+            uniform mat4 projMat;
+            uniform vec3 viewPos;
+            uniform int shadowPass;
+            uniform ivec2 sheetSize;
+
+            uniform int lit;
+            uniform int numLights;
+            uniform Light lights[MAX_LIGHTS];
+
+            uniform int fogType;
+            uniform float fogStart;
+            uniform float fogEnd;
+            uniform float fogDensity;
+
+            vec3 getLightImpact(Light light, vec3 pos, int align, vec3 normal) {
+                vec3 toLight = -light.dir;
+                float att = 1.0;
+                if (light.type != LIGHT_DIR) {
+                    toLight = light.pos - pos;
+                    float dist = length(toLight);
+                    if (dist > light.range) {
+                        return vec3(0.0);
+                    }
+                    att = 1.0 / (light.att.x + light.att.y * dist + light.att.z * dist * dist);
+                }
+                toLight = normalize(toLight);
+                if (light.type == LIGHT_SPOT) {
+                    float theta = dot(-toLight, normalize(light.dir));
+                    att *= clamp((theta - light.cosOutTh) / (light.cosInTh - light.cosOutTh), 0.0, 1.0);
+                }
+                // particles in the air are little volumes without a surface, so the light is coming evenly from any direction
+                float diff = 0.5;
+                if (align == ALIGN_SURFACE) {
+                    diff = max(dot(normal, toLight), 0.0);
+                }
+                else if (align == ALIGN_PLANE) {
+                    diff = abs(dot(normal, toLight));
+                }
+                return att * (light.ambient + diff * light.diffuse);
+            }
+
+            float getFogFactor(float dist) {
+                if (fogType == FOG_LINEAR) {
+                    return clamp((dist - fogStart) / (fogEnd - fogStart), 0.0, 1.0);
+                }
+                else if (fogType == FOG_EXPONENTIAL) {
+                    return 1.0 - clamp(exp(-fogDensity * max(0.0, dist - fogStart)), 0.0, 1.0);
+                }
+                else if (fogType == FOG_EXPONENTIAL_SQUARED) {
+                    float dd = fogDensity * max(0.0, dist - fogStart);
+                    return 1.0 - clamp(exp(-dd * dd), 0.0, 1.0);
+                }
+                return 0.0;
+            }
+
+            void main(void) {
+                vec3 pos = posRot.xyz;
+                int align = int(axisAlign.w + 0.5);
+                vec3 axis = axisAlign.xyz;
+                vec3 camRight = vec3(viewMat[0][0], viewMat[1][0], viewMat[2][0]);
+                vec3 camUp = vec3(viewMat[0][1], viewMat[1][1], viewMat[2][1]);
+                vec3 camBack = vec3(viewMat[0][2], viewMat[1][2], viewMat[2][2]);
+
+                varColor = color;
+                varCorner = corner * 2.0;
+                varFog = 0.0;
+
+                // texture frame, v coordinate goes from the bottom to the top
+                float frame = floor(sizeFrame.z + 0.5);
+                float cols = float(sheetSize.x);
+                float rows = float(sheetSize.y);
+                float row = floor(frame / cols);
+                float col = frame - row * cols;
+                varTexCoord = vec2((col + corner.x + 0.5) / cols, (rows - 1.0 - row + corner.y + 0.5) / rows);
+
+                if (shadowPass == 1 && align == ALIGN_SURFACE) {
+                    // nothing can be seen under the particle laying on the surface, move out of the clip space
+                    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+                    return;
+                }
+
+                // orientation
+                vec3 right = camRight;
+                vec3 up = camUp;
+                vec2 local = corner;
+                if (align == ALIGN_AXIS) {
+                    vec3 toCam = projMat[3][3] == 1.0 ? camBack : viewPos - pos;
+                    vec3 side = cross(axis, toCam);
+                    float sideLen = length(side);
+                    right = sideLen > 0.0001 ? side / sideLen : camRight;
+                    up = axis;
+                    // position is the head
+                    local.y -= 0.5;
+                }
+                else {
+                    if (align != ALIGN_BILLBOARD) {
+                        vec3 helper = abs(axis.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+                        right = normalize(cross(helper, axis));
+                        up = cross(axis, right);
+                    }
+                    float cr = cos(posRot.w);
+                    float sr = sin(posRot.w);
+                    local = vec2(cr * corner.x - sr * corner.y, sr * corner.x + cr * corner.y);
+                }
+                vec3 worldPos = pos + right * local.x * sizeFrame.x + up * local.y * sizeFrame.y;
+                gl_Position = projMat * viewMat * vec4(worldPos, 1.0);
+                if (shadowPass == 1) {
+                    return;
+                }
+
+                if (lit == 1) {
+                    vec3 light = vec3(0.0);
+                    for (int i = 0; i < numLights; ++i) {
+                        light += getLightImpact(lights[i], pos, align, axis);
+                    }
+                    varColor.rgb *= light;
+                }
+                varFog = getFogFactor(length(viewPos - pos));
+            }
+        `;
+        const particleShaderFragmentSource = `#version 300 es
+
+            precision highp float;
+            precision highp int;
+
+            #define BLEND_ALPHA 0
+            #define BLEND_ADDITIVE 1
+            #define BLEND_MULTIPLICATIVE 2
+
+            in vec4 varColor;
+            in vec2 varCorner;
+            in vec2 varTexCoord;
+            in float varFog;
+
+            out vec4 fragColor;
+
+            uniform int textured;
+            uniform sampler2D particleTexture;
+            uniform float softness;
+            uniform int blendType;
+            uniform float gamma;
+            uniform vec3 fogColor;
+
+            vec4 getBaseColor() {
+                if (textured == 1) {
+                    return varColor * texture(particleTexture, varTexCoord);
+                }
+                // disc
+                float dist = length(varCorner);
+                float edge = max(softness, 0.02);
+                float alpha = 1.0 - smoothstep(1.0 - edge, 1.0, dist);
+                return vec4(varColor.rgb, varColor.a * alpha);
+            }
+
+            void main(void) {
+                vec4 base = getBaseColor();
+                if (base.a < 0.004) {
+                    discard;
+                }
+                vec3 color = pow(max(base.rgb, vec3(0.0)), vec3(1.0 / gamma));
+                float alpha = min(base.a, 1.0);
+
+                // fog color is defined in the display space, therefore it is blended after gamma correction
+                if (blendType == BLEND_ALPHA) {
+                    fragColor = vec4(mix(color, fogColor, varFog), alpha);
+                }
+                else if (blendType == BLEND_ADDITIVE) {
+                    fragColor = vec4(color, alpha * (1.0 - varFog));
+                }
+                else {
+                    // white has no effect
+                    fragColor = vec4(mix(vec3(1.0), color, alpha * (1.0 - varFog)), 1.0);
+                }
+            }
+        `;
+        const particleShadowMapShaderFragmentSource = `#version 300 es
+
+            precision highp float;
+            precision highp int;
+
+            in vec4 varColor;
+            in vec2 varCorner;
+            in vec2 varTexCoord;
+
+            uniform int textured;
+            uniform sampler2D particleTexture;
+            uniform float softness;
+            uniform float shadowOpacity;
+
+            float getAlpha() {
+                if (textured == 1) {
+                    return varColor.a * texture(particleTexture, varTexCoord).a;
+                }
+                // disc
+                float dist = length(varCorner);
+                float edge = max(softness, 0.02);
+                return varColor.a * (1.0 - smoothstep(1.0 - edge, 1.0, dist));
+            }
+
+            void main(void) {
+                // Shadow map can't store a partial shadow. Therefore only a portion of texels equal to alpha is written.
+                // This turns into a smooth partial shadow after the PCF.
+                float noise = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
+                if (getAlpha() * shadowOpacity <= noise) {
+                    discard;
+                }
+            }
+        `;
+        const particleShader = WebglShader.create(
+                WebglUtils.loadShaderProgram(particleShaderVertexSource, particleShaderFragmentSource));
+        const particleShadowMapShader = WebglShader.create(
+                WebglUtils.loadShaderProgram(particleShaderVertexSource, particleShadowMapShaderFragmentSource));
+
         // Register renderers and shaders
-        this.shaders.push(colorShader, sceneShader, shadowMapShader, spriteShader);
+        this.shaders.push(colorShader, sceneShader, shadowMapShader, spriteShader, particleShader, particleShadowMapShader);
         this.renderers.put("ColorRenderer", WebglColorRenderer.create(this, colorShader));
         this.renderers.put("SceneRenderer", WebglSceneRenderer.create(this.assetBank, this, sceneShader, this.defaultTexture, this.boneTexture));
-        this.renderers.put("ShadowMapRenderer", WebglShadowMapRenderer.create(this.assetBank, this, shadowMapShader, this.boneTexture));
+        this.renderers.put("ShadowMapRenderer", WebglShadowMapRenderer.create(this.assetBank, this, shadowMapShader, this.boneTexture,
+                particleShadowMapShader, this.particleDrawer));
+        this.renderers.put("ParticleRenderer", WebglParticleRenderer.create(this, particleShader, this.particleDrawer));
         this.renderers.put("UiRenderer", WebglUiRenderer.create(this.assetBank, this, this.spriteRectMesh, spriteShader, this.primitivesMesh, colorShader));
     }
 
@@ -8010,6 +8653,11 @@ class WebglGraphicsDriver {
         if (this.boneTexture !== null) {
             gl.deleteTexture(this.boneTexture.getTextureId());
             this.boneTexture = null;
+        }
+
+        if (this.particleDrawer !== null) {
+            this.particleDrawer.dispose();
+            this.particleDrawer = null;
         }
 
         // Dispose all textures
@@ -24038,6 +24686,122 @@ const BlendType = Object.freeze({
     return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
   }
 });
+class ParticleBatch {
+  static INSTANCE_SIZE = 15;
+  static ALIGN_BILLBOARD = 0;
+  static ALIGN_AXIS = 1;
+  static ALIGN_PLANE = 2;
+  static ALIGN_SURFACE = 3;
+  data;
+  numParticles;
+  texture;
+  numColumns;
+  numRows;
+  softness;
+  blendType;
+  lit;
+  shadowOpacity;
+  constructor() {
+  }
+
+  getClass() {
+    return "ParticleBatch";
+  }
+
+  getData() {
+    return this.data;
+  }
+
+  getNumParticles() {
+    return this.numParticles;
+  }
+
+  setParticles(data, numParticles) {
+    Guard.notNull(data, "data cannot be null");
+    Guard.notNegative(numParticles, "numParticles cannot be negative");
+    this.data = data;
+    this.numParticles = numParticles;
+    return this;
+  }
+
+  hasTexture() {
+    return this.texture!=null;
+  }
+
+  getTexture() {
+    return this.texture;
+  }
+
+  getNumColumns() {
+    return this.numColumns;
+  }
+
+  getNumRows() {
+    return this.numRows;
+  }
+
+  setTexture(texture, numColumns, numRows) {
+    Guard.positive(numColumns, "numColumns must be positive");
+    Guard.positive(numRows, "numRows must be positive");
+    this.texture = texture;
+    this.numColumns = numColumns;
+    this.numRows = numRows;
+    return this;
+  }
+
+  getSoftness() {
+    return this.softness;
+  }
+
+  setSoftness(softness) {
+    this.softness = softness;
+    return this;
+  }
+
+  getBlendType() {
+    return this.blendType;
+  }
+
+  setBlendType(blendType) {
+    Guard.notNull(blendType, "blendType cannot be null");
+    this.blendType = blendType;
+    return this;
+  }
+
+  isLit() {
+    return this.lit;
+  }
+
+  setLit(lit) {
+    this.lit = lit;
+    return this;
+  }
+
+  getShadowOpacity() {
+    return this.shadowOpacity;
+  }
+
+  setShadowOpacity(shadowOpacity) {
+    this.shadowOpacity = shadowOpacity;
+    return this;
+  }
+
+  static create() {
+    let res = new ParticleBatch();
+    res.data = [];
+    res.numParticles = 0;
+    res.texture = null;
+    res.numColumns = 1;
+    res.numRows = 1;
+    res.softness = 1;
+    res.blendType = BlendType.ALPHA;
+    res.lit = false;
+    res.shadowOpacity = 1;
+    return res;
+  }
+
+}
+classRegistry.ParticleBatch = ParticleBatch;
 class Viewport {
   x;
   y;
@@ -29133,6 +29897,9 @@ class ComponentKey {
   static MODEL_1 = ComponentKey.of("MODEL_1");
   static MODEL_2 = ComponentKey.of("MODEL_2");
   static MODEL_3 = ComponentKey.of("MODEL_3");
+  static PARTICLE_EMITTER_1 = ComponentKey.of("PARTICLE_EMITTER_1");
+  static PARTICLE_EMITTER_2 = ComponentKey.of("PARTICLE_EMITTER_2");
+  static PARTICLE_EMITTER_3 = ComponentKey.of("PARTICLE_EMITTER_3");
   static BODY_COLLIDER = ComponentKey.of("BODY_COLLIDER");
   static COLLIDER_1 = ComponentKey.of("COLLIDER_1");
   static COLLIDER_2 = ComponentKey.of("COLLIDER_2");
@@ -32483,6 +33250,2046 @@ class LifetimeComponent extends Behavior {
 
 }
 classRegistry.LifetimeComponent = LifetimeComponent;
+const createParticleEmitterShape = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
+      }
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const ParticleEmitterShape = Object.freeze({
+  POINT: createParticleEmitterShape("POINT"),
+  SPHERE: createParticleEmitterShape("SPHERE"),
+  HEMISPHERE: createParticleEmitterShape("HEMISPHERE"),
+  CONE: createParticleEmitterShape("CONE"),
+  CIRCLE: createParticleEmitterShape("CIRCLE"),
+  BOX: createParticleEmitterShape("BOX"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
+      }
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
+const createParticleSpace = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
+      }
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const ParticleSpace = Object.freeze({
+  WORLD: createParticleSpace("WORLD"),
+  LOCAL: createParticleSpace("LOCAL"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
+      }
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
+const createParticleAlignment = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
+      }
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const ParticleAlignment = Object.freeze({
+  BILLBOARD: createParticleAlignment("BILLBOARD"),
+  VELOCITY: createParticleAlignment("VELOCITY"),
+  HORIZONTAL: createParticleAlignment("HORIZONTAL"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
+      }
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
+const createParticleCollisionMode = (description) => {
+  const symbol = Symbol(description);
+  return {
+    symbol: symbol,
+    name() {
+      return this.symbol.description;
+    },
+    equals(other) {
+      return this.symbol === other?.symbol;
+    },
+    hashCode() {
+      const description = this.symbol.description || "";
+      let hash = 0;
+      for (let i = 0; i < description.length; i++) {
+        const char = description.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32-bit integer
+      }
+      return hash;
+    },
+    [Symbol.toPrimitive]() {
+      return this.symbol;
+    },
+    toString() {
+      return this.symbol.toString();
+    }
+  };
+};
+const ParticleCollisionMode = Object.freeze({
+  NONE: createParticleCollisionMode("NONE"),
+  KILL: createParticleCollisionMode("KILL"),
+  BOUNCE: createParticleCollisionMode("BOUNCE"),
+  STICK: createParticleCollisionMode("STICK"),
+
+  valueOf(description) {
+    if (typeof description !== 'string') {
+      throw new Error('valueOf expects a string parameter');
+    }
+    for (const [key, value] of Object.entries(this)) {
+      if (typeof value === 'object' && value.symbol && value.symbol.description === description) {
+        return value;
+      }
+    }
+    throw new Error(`No enum constant with description: ${description}`);
+  },
+
+  values() {
+    return Object.values(this).filter(value => typeof value === 'object' && value.symbol);
+  }
+});
+class ParticleCurve {
+  static ONE = ParticleCurve.create(1);
+  times;
+  values;
+  numKeys;
+  max;
+  constructor() {
+  }
+
+  getClass() {
+    return "ParticleCurve";
+  }
+
+  guardInvariants() {
+  }
+
+  withKey(time, value) {
+    let res = new ParticleCurve();
+    res.numKeys = this.numKeys+1;
+    res.times = [];
+    res.values = [];
+    for (let i = 0; i<this.numKeys; ++i) {
+      res.times[i] = this.times[i];
+      res.values[i] = this.values[i];
+    }
+    res.times[this.numKeys] = time;
+    res.values[this.numKeys] = value;
+    res.max = value>this.max?value:this.max;
+    res.guardInvariants();
+    return res;
+  }
+
+  evaluate(t) {
+    if (this.numKeys==1||t<=0) {
+      return this.values[0];
+    }
+    for (let i = 1; i<this.numKeys; ++i) {
+      if (t<this.times[i]) {
+        let f = (t-this.times[i-1])/(this.times[i]-this.times[i-1]);
+        return this.values[i-1]+(this.values[i]-this.values[i-1])*f;
+      }
+    }
+    return this.values[this.numKeys-1];
+  }
+
+  getMax() {
+    return this.max;
+  }
+
+  toString() {
+  }
+
+  static create(value) {
+    let res = new ParticleCurve();
+    res.numKeys = 1;
+    res.times = [];
+    res.values = [];
+    res.times[0] = 0;
+    res.values[0] = value;
+    res.max = value;
+    res.guardInvariants();
+    return res;
+  }
+
+  static linear(start, end) {
+    return ParticleCurve.create(start).withKey(1, end);
+  }
+
+}
+classRegistry.ParticleCurve = ParticleCurve;
+class ParticleGradient {
+  static WHITE = ParticleGradient.create(Rgba.WHITE);
+  times;
+  values;
+  numKeys;
+  constructor() {
+  }
+
+  getClass() {
+    return "ParticleGradient";
+  }
+
+  guardInvariants() {
+  }
+
+  withKey(time, color) {
+    Guard.notNull(color, "color cannot be null");
+    let res = new ParticleGradient();
+    res.numKeys = this.numKeys+1;
+    res.times = [];
+    res.values = [];
+    for (let i = 0; i<this.numKeys; ++i) {
+      res.times[i] = this.times[i];
+    }
+    for (let i = 0; i<this.numKeys*4; ++i) {
+      res.values[i] = this.values[i];
+    }
+    res.times[this.numKeys] = time;
+    res.values[this.numKeys*4] = color.r();
+    res.values[this.numKeys*4+1] = color.g();
+    res.values[this.numKeys*4+2] = color.b();
+    res.values[this.numKeys*4+3] = color.a();
+    res.guardInvariants();
+    return res;
+  }
+
+  evaluate(t, buf) {
+    let k2 = 0;
+    while (k2<this.numKeys&&this.times[k2]<=t) {
+      k2 = k2+1;
+    }
+    let o1 = k2==0?0:(k2-1)*4;
+    let o2 = k2==this.numKeys?o1:k2*4;
+    let f = o1==o2?0:(t-this.times[k2-1])/(this.times[k2]-this.times[k2-1]);
+    for (let i = 0; i<4; ++i) {
+      buf[i] = this.values[o1+i]+(this.values[o2+i]-this.values[o1+i])*f;
+    }
+  }
+
+  toString() {
+  }
+
+  static create(color) {
+    Guard.notNull(color, "color cannot be null");
+    let res = new ParticleGradient();
+    res.numKeys = 1;
+    res.times = [];
+    res.values = [];
+    res.times[0] = 0;
+    res.values[0] = color.r();
+    res.values[1] = color.g();
+    res.values[2] = color.b();
+    res.values[3] = color.a();
+    res.guardInvariants();
+    return res;
+  }
+
+  static linear(start, end) {
+    return ParticleGradient.create(start).withKey(1, end);
+  }
+
+}
+classRegistry.ParticleGradient = ParticleGradient;
+class ParticleBurst {
+  time;
+  minCount;
+  maxCount;
+  repeats;
+  interval;
+  constructor() {
+  }
+
+  getClass() {
+    return "ParticleBurst";
+  }
+
+  guardInvariants() {
+  }
+
+  getMinCount() {
+    return this.minCount;
+  }
+
+  getMaxCount() {
+    return this.maxCount;
+  }
+
+  getNumFires(start, end) {
+    let res = 0;
+    for (let i = 0; i<this.repeats; ++i) {
+      let ft = this.time+i*this.interval;
+      if (ft>=start&&ft<end) {
+        res = res+1;
+      }
+    }
+    return res;
+  }
+
+  toString() {
+  }
+
+  static create(time, count) {
+    return ParticleBurst.createRepeated(time, count, count, 1, 0);
+  }
+
+  static createRepeated(time, minCount, maxCount, repeats, interval) {
+    let res = new ParticleBurst();
+    res.time = time;
+    res.minCount = minCount;
+    res.maxCount = maxCount;
+    res.repeats = repeats;
+    res.interval = interval;
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.ParticleBurst = ParticleBurst;
+class ParticlePool {
+  static POS = 0;
+  static VEL = 3;
+  static AGE = 6;
+  static LIFETIME = 7;
+  static SIZE = 8;
+  static ROT = 9;
+  static ROT_SPEED = 10;
+  static COLOR = 11;
+  static FRAME = 15;
+  static STATE = 16;
+  static NORMAL = 17;
+  static STRIDE = 20;
+  static STATE_FLYING = 0;
+  static STATE_RESTING = 1;
+  static STATE_RESTING_NEW_LIFE = 2;
+  data;
+  capacity;
+  numParticles = 0;
+  constructor() {
+  }
+
+  getClass() {
+    return "ParticlePool";
+  }
+
+  getData() {
+    return this.data;
+  }
+
+  getCapacity() {
+    return this.capacity;
+  }
+
+  getNumParticles() {
+    return this.numParticles;
+  }
+
+  isFull() {
+    return this.numParticles>=this.capacity;
+  }
+
+  add() {
+    Guard.beTrue(this.numParticles<this.capacity, "pool is full");
+    let idx = this.numParticles;
+    let offset = idx*ParticlePool.STRIDE;
+    for (let i = 0; i<ParticlePool.STRIDE; ++i) {
+      this.data[offset+i] = 0;
+    }
+    this.numParticles = this.numParticles+1;
+    return idx;
+  }
+
+  remove(idx) {
+    let last = this.numParticles-1;
+    if (idx!=last) {
+      let src = last*ParticlePool.STRIDE;
+      let dst = idx*ParticlePool.STRIDE;
+      for (let i = 0; i<ParticlePool.STRIDE; ++i) {
+        this.data[dst+i] = this.data[src+i];
+      }
+    }
+    this.numParticles = last;
+  }
+
+  clear() {
+    this.numParticles = 0;
+  }
+
+  static create(capacity) {
+    Guard.positive(capacity, "capacity must be positive");
+    let res = new ParticlePool();
+    res.capacity = capacity;
+    res.data = [];
+    return res;
+  }
+
+}
+classRegistry.ParticlePool = ParticlePool;
+class Particle {
+  pool;
+  offset = 0;
+  constructor() {
+  }
+
+  getClass() {
+    return "Particle";
+  }
+
+  pointTo(idx) {
+    this.offset = idx*ParticlePool.STRIDE;
+    return this;
+  }
+
+  getPos() {
+    return Vec3.create(this.x(), this.y(), this.z());
+  }
+
+  x() {
+    return this.pool.getData()[this.offset+ParticlePool.POS];
+  }
+
+  y() {
+    return this.pool.getData()[this.offset+ParticlePool.POS+1];
+  }
+
+  z() {
+    return this.pool.getData()[this.offset+ParticlePool.POS+2];
+  }
+
+  setPos(px, py, pz) {
+    let data = this.pool.getData();
+    data[this.offset+ParticlePool.POS] = px;
+    data[this.offset+ParticlePool.POS+1] = py;
+    data[this.offset+ParticlePool.POS+2] = pz;
+    return this;
+  }
+
+  getVelocity() {
+    return Vec3.create(this.velX(), this.velY(), this.velZ());
+  }
+
+  velX() {
+    return this.pool.getData()[this.offset+ParticlePool.VEL];
+  }
+
+  velY() {
+    return this.pool.getData()[this.offset+ParticlePool.VEL+1];
+  }
+
+  velZ() {
+    return this.pool.getData()[this.offset+ParticlePool.VEL+2];
+  }
+
+  setVelocity(vx, vy, vz) {
+    let data = this.pool.getData();
+    data[this.offset+ParticlePool.VEL] = vx;
+    data[this.offset+ParticlePool.VEL+1] = vy;
+    data[this.offset+ParticlePool.VEL+2] = vz;
+    return this;
+  }
+
+  getAge() {
+    return this.pool.getData()[this.offset+ParticlePool.AGE];
+  }
+
+  getLifetime() {
+    return this.pool.getData()[this.offset+ParticlePool.LIFETIME];
+  }
+
+  setLifetime(lifetime) {
+    this.pool.getData()[this.offset+ParticlePool.LIFETIME] = lifetime;
+    return this;
+  }
+
+  kill() {
+    this.pool.getData()[this.offset+ParticlePool.LIFETIME] = 0;
+    return this;
+  }
+
+  getSize() {
+    return this.pool.getData()[this.offset+ParticlePool.SIZE];
+  }
+
+  setSize(size) {
+    this.pool.getData()[this.offset+ParticlePool.SIZE] = size;
+    return this;
+  }
+
+  getRotation() {
+    return this.pool.getData()[this.offset+ParticlePool.ROT];
+  }
+
+  setRotation(rotation) {
+    this.pool.getData()[this.offset+ParticlePool.ROT] = rotation;
+    return this;
+  }
+
+  setColor(color) {
+    let data = this.pool.getData();
+    data[this.offset+ParticlePool.COLOR] = color.r();
+    data[this.offset+ParticlePool.COLOR+1] = color.g();
+    data[this.offset+ParticlePool.COLOR+2] = color.b();
+    data[this.offset+ParticlePool.COLOR+3] = color.a();
+    return this;
+  }
+
+  isResting() {
+    return this.pool.getData()[this.offset+ParticlePool.STATE]>0;
+  }
+
+  release() {
+    this.pool.getData()[this.offset+ParticlePool.STATE] = ParticlePool.STATE_FLYING;
+    return this;
+  }
+
+  static create(pool) {
+    Guard.notNull(pool, "pool cannot be null");
+    let res = new Particle();
+    res.pool = pool;
+    return res;
+  }
+
+}
+classRegistry.Particle = Particle;
+class ParticleColliders {
+  static TYPE_SPHERE = 0;
+  static TYPE_CAPSULE = 1;
+  static TYPE_CONVEX = 2;
+  static TOUCH_DEPTH = 0.02;
+  numColliders = 0;
+  types = [];
+  starts = [];
+  bounds = [];
+  volumeData = [];
+  hitT = 0;
+  hitNx = 0;
+  hitNy = 1;
+  hitNz = 0;
+  constructor() {
+  }
+
+  getClass() {
+    return "ParticleColliders";
+  }
+
+  getNumColliders() {
+    return this.numColliders;
+  }
+
+  getHitT() {
+    return this.hitT;
+  }
+
+  getHitNx() {
+    return this.hitNx;
+  }
+
+  getHitNy() {
+    return this.hitNy;
+  }
+
+  getHitNz() {
+    return this.hitNz;
+  }
+
+  load(colliders) {
+    this.numColliders = 0;
+    this.ensureCapacity(colliders);
+    let pos = 0;
+    for (let i = 0; i<colliders.size(); ++i) {
+      let collider = colliders.get(i);
+      if (collider.isTrigger()) {
+        continue;
+      }
+      let volume = collider.getVolume();
+      this.starts[this.numColliders] = pos;
+      if (volume instanceof CollisionSphere) {
+        let sphere = volume;
+        this.types[this.numColliders] = ParticleColliders.TYPE_SPHERE;
+        pos = this.pushVec3(pos, sphere.getPos());
+        this.volumeData[pos] = sphere.getRadius();
+        pos = pos+1;
+      }
+      else if (volume instanceof CollisionCapsule) {
+        let capsule = volume;
+        this.types[this.numColliders] = ParticleColliders.TYPE_CAPSULE;
+        pos = this.pushVec3(pos, capsule.getPivot1());
+        pos = this.pushVec3(pos, capsule.getDir());
+        this.volumeData[pos] = capsule.getPivotDst();
+        this.volumeData[pos+1] = capsule.getRadius();
+        pos = pos+2;
+      }
+      else if (volume instanceof CollisionConvex) {
+        let convex = volume;
+        this.types[this.numColliders] = ParticleColliders.TYPE_CONVEX;
+        let normals = convex.getFaceNormals();
+        let offsets = convex.getFaceOffsets();
+        for (let j = 0; j<normals.size(); ++j) {
+          pos = this.pushVec3(pos, normals.get(j));
+          this.volumeData[pos] = offsets.get(j);
+          pos = pos+1;
+        }
+      }
+      else {
+        throw new Error("unsupported volume class, implement me");
+      }
+      let aabb = collider.getGlobalAabb();
+      let b = this.numColliders*6;
+      this.bounds[b] = aabb.min().x();
+      this.bounds[b+1] = aabb.min().y();
+      this.bounds[b+2] = aabb.min().z();
+      this.bounds[b+3] = aabb.max().x();
+      this.bounds[b+4] = aabb.max().y();
+      this.bounds[b+5] = aabb.max().z();
+      this.numColliders = this.numColliders+1;
+      this.starts[this.numColliders] = pos;
+    }
+  }
+
+  cast(x0, y0, z0, x1, y1, z1, radius) {
+    let minX = (x0<x1?x0:x1)-radius;
+    let minY = (y0<y1?y0:y1)-radius;
+    let minZ = (z0<z1?z0:z1)-radius;
+    let maxX = (x0>x1?x0:x1)+radius;
+    let maxY = (y0>y1?y0:y1)+radius;
+    let maxZ = (z0>z1?z0:z1)+radius;
+    this.hitT = 2;
+    for (let i = 0; i<this.numColliders; ++i) {
+      let b = i*6;
+      if (this.bounds[b]>maxX||this.bounds[b+1]>maxY||this.bounds[b+2]>maxZ||this.bounds[b+3]<minX||this.bounds[b+4]<minY||this.bounds[b+5]<minZ) {
+        continue;
+      }
+      let s = this.starts[i];
+      if (this.types[i]==ParticleColliders.TYPE_CONVEX) {
+        this.castConvex(s, this.starts[i+1], x0, y0, z0, x1, y1, z1, radius);
+      }
+      else if (this.types[i]==ParticleColliders.TYPE_SPHERE) {
+        this.castSphere(this.volumeData[s], this.volumeData[s+1], this.volumeData[s+2], this.volumeData[s+3]+radius, x0, y0, z0, x1, y1, z1);
+      }
+      else {
+        this.castCapsule(s, x0, y0, z0, x1, y1, z1, radius);
+      }
+    }
+    return this.hitT<=1;
+  }
+
+  castConvex(start, end, x0, y0, z0, x1, y1, z1, radius) {
+    let enter = -1;
+    let enterPlane = -1;
+    let exit = 1;
+    let touchDist = -ParticleColliders.TOUCH_DEPTH;
+    let touchPlane = -1;
+    for (let p = start; p<end; p=p+4) {
+      let nx = this.volumeData[p];
+      let ny = this.volumeData[p+1];
+      let nz = this.volumeData[p+2];
+      let offset = this.volumeData[p+3]+radius;
+      let d0 = nx*x0+ny*y0+nz*z0-offset;
+      let d1 = nx*x1+ny*y1+nz*z1-offset;
+      if (d0>0) {
+        if (d1>=0) {
+          return ;
+        }
+        let t = d0/(d0-d1);
+        if (t>enter) {
+          enter = t;
+          enterPlane = p;
+        }
+      }
+      else {
+        if (d1>0) {
+          let t = d0/(d0-d1);
+          if (t<exit) {
+            exit = t;
+          }
+        }
+        if (d0>touchDist) {
+          touchDist = d0;
+          touchPlane = d1<d0?p:-1;
+        }
+      }
+    }
+    if (enterPlane==-1) {
+      if (touchPlane==-1) {
+        return ;
+      }
+      enter = 0;
+      enterPlane = touchPlane;
+    }
+    if (enter<=exit&&enter<this.hitT) {
+      this.hitT = enter;
+      this.hitNx = this.volumeData[enterPlane];
+      this.hitNy = this.volumeData[enterPlane+1];
+      this.hitNz = this.volumeData[enterPlane+2];
+    }
+  }
+
+  castSphere(cx, cy, cz, r, x0, y0, z0, x1, y1, z1) {
+    let mx = x0-cx;
+    let my = y0-cy;
+    let mz = z0-cz;
+    let dx = x1-x0;
+    let dy = y1-y0;
+    let dz = z1-z0;
+    let a = dx*dx+dy*dy+dz*dz;
+    let b = mx*dx+my*dy+mz*dz;
+    if (a<=0||b>=0) {
+      return ;
+    }
+    let dist = FMath.sqrt(mx*mx+my*my+mz*mz);
+    if (dist<r-ParticleColliders.TOUCH_DEPTH) {
+      return ;
+    }
+    let t = 0;
+    if (dist>r) {
+      let disc = b*b-a*(dist*dist-r*r);
+      if (disc<0) {
+        return ;
+      }
+      t = (-b-FMath.sqrt(disc))/a;
+    }
+    if (t<=1&&t<this.hitT) {
+      let nx = mx+dx*t;
+      let ny = my+dy*t;
+      let nz = mz+dz*t;
+      let mag = FMath.sqrt(nx*nx+ny*ny+nz*nz);
+      this.hitT = t;
+      this.hitNx = nx/mag;
+      this.hitNy = ny/mag;
+      this.hitNz = nz/mag;
+    }
+  }
+
+  castCapsule(s, x0, y0, z0, x1, y1, z1, radius) {
+    let ax = this.volumeData[s+3];
+    let ay = this.volumeData[s+4];
+    let az = this.volumeData[s+5];
+    let len = this.volumeData[s+6];
+    let r = this.volumeData[s+7]+radius;
+    let mx = x0-this.volumeData[s];
+    let my = y0-this.volumeData[s+1];
+    let mz = z0-this.volumeData[s+2];
+    let k0 = FMath.clamp(mx*ax+my*ay+mz*az, 0, len);
+    let ix = mx-ax*k0;
+    let iy = my-ay*k0;
+    let iz = mz-az*k0;
+    let inner = r-ParticleColliders.TOUCH_DEPTH;
+    if (inner>0&&ix*ix+iy*iy+iz*iz<inner*inner) {
+      return ;
+    }
+    this.castSphere(this.volumeData[s], this.volumeData[s+1], this.volumeData[s+2], r, x0, y0, z0, x1, y1, z1);
+    this.castSphere(this.volumeData[s]+ax*len, this.volumeData[s+1]+ay*len, this.volumeData[s+2]+az*len, r, x0, y0, z0, x1, y1, z1);
+    let dx = x1-x0;
+    let dy = y1-y0;
+    let dz = z1-z0;
+    let mk = mx*ax+my*ay+mz*az;
+    let dk = dx*ax+dy*ay+dz*az;
+    let px = mx-ax*mk;
+    let py = my-ay*mk;
+    let pz = mz-az*mk;
+    let qx = dx-ax*dk;
+    let qy = dy-ay*dk;
+    let qz = dz-az*dk;
+    let a = qx*qx+qy*qy+qz*qz;
+    let b = px*qx+py*qy+pz*qz;
+    if (a<1e-12||b>=0) {
+      return ;
+    }
+    let c = px*px+py*py+pz*pz-r*r;
+    let disc = b*b-a*c;
+    if (disc<0) {
+      return ;
+    }
+    let t = c>0?(-b-FMath.sqrt(disc))/a:0;
+    let k = mk+dk*t;
+    if (t<=1&&t<this.hitT&&k>=0&&k<=len) {
+      let nx = px+qx*t;
+      let ny = py+qy*t;
+      let nz = pz+qz*t;
+      let mag = FMath.sqrt(nx*nx+ny*ny+nz*nz);
+      this.hitT = t;
+      this.hitNx = nx/mag;
+      this.hitNy = ny/mag;
+      this.hitNz = nz/mag;
+    }
+  }
+
+  pushVec3(pos, vec) {
+    this.volumeData[pos] = vec.x();
+    this.volumeData[pos+1] = vec.y();
+    this.volumeData[pos+2] = vec.z();
+    return pos+3;
+  }
+
+  ensureCapacity(colliders) {
+    let num = colliders.size();
+    if (num>this.types.length) {
+      this.types = [];
+      this.starts = [];
+      this.bounds = [];
+    }
+    let size = 0;
+    for (let i = 0; i<num; ++i) {
+      let volume = colliders.get(i).getVolume();
+      if (volume instanceof CollisionConvex) {
+        size = size+(volume).getFaceNormals().size()*4;
+      }
+      else {
+        size = size+8;
+      }
+    }
+    if (size>this.volumeData.length) {
+      this.volumeData = [];
+    }
+  }
+
+  static create() {
+    return new ParticleColliders();
+  }
+
+}
+classRegistry.ParticleColliders = ParticleColliders;
+class ParticleEmitterComponent extends Behavior {
+  static SURFACE_OFFSET = 0.01;
+  static REST_SPEED = 0.3;
+  static QUAD_RADIUS = 0.7072;
+  static SORT_BUCKETS = 256;
+  emitting = true;
+  rate = 0;
+  bursts = new ArrayList();
+  duration = 1;
+  looping = true;
+  startDelay = 0;
+  warmUpTime = 0;
+  removeActorOnFinish = false;
+  shape = ParticleEmitterShape.POINT;
+  direction = Vec3.UP;
+  shapeRadius = 1;
+  shapeAngle = 0;
+  shapeSize = Vec3.create(1, 1, 1);
+  shapeShell = false;
+  minLifetime = 1;
+  maxLifetime = 1;
+  minSpeed = 1;
+  maxSpeed = 1;
+  minSize = 0.1;
+  maxSize = 0.1;
+  minRotation = 0;
+  maxRotation = 0;
+  minRotationSpeed = 0;
+  maxRotationSpeed = 0;
+  color1 = Rgba.WHITE;
+  color2 = Rgba.WHITE;
+  inheritVelocity = 0;
+  space = ParticleSpace.WORLD;
+  gravity = Vec3.ZERO;
+  wind = Vec3.ZERO;
+  drag = 0;
+  radialAcceleration = 0;
+  tangentialAcceleration = 0;
+  turbulence = 0;
+  turbulenceFrequency = 1;
+  sizeOverLifetime = ParticleCurve.ONE;
+  colorOverLifetime = ParticleGradient.WHITE;
+  controller = null;
+  collisionMode = ParticleCollisionMode.NONE;
+  collisionProfile = CollisionVolumeDetectionProfile.create().withLayer(CollisionLayer.PARTICLE);
+  collisionRadius = 0.02;
+  bounciness = 0.5;
+  friction = 0.2;
+  minRestLifetime = 0;
+  maxRestLifetime = 0;
+  restSizeOverLifetime = ParticleCurve.ONE;
+  restColorOverLifetime = ParticleGradient.WHITE;
+  collisionEmitterKey = null;
+  collisionEmitCount = 0;
+  visible = true;
+  castShadows = false;
+  sorted = true;
+  alignment = ParticleAlignment.BILLBOARD;
+  stretch = 0;
+  numFrames = 1;
+  frameCycles = 0;
+  batch = ParticleBatch.create();
+  transformComp;
+  pool = ParticlePool.create(1000);
+  particleView = Particle.create(this.pool);
+  random = XorShift32RandomGenerator.create(Randoms.nextInt(1, 1000000000));
+  colliders = ParticleColliders.create();
+  started = false;
+  time = 0;
+  remainingDelay = 0;
+  cycleTime = 0;
+  cyclesCompleted = false;
+  rateRemainder = 0;
+  lastMat = Mat44.IDENTITY;
+  emitterVx = 0;
+  emitterVy = 0;
+  emitterVz = 0;
+  dirFrame = [];
+  boxFrame = [];
+  bounds = [];
+  colorBuf = [];
+  renderCapacity = 0;
+  instanceData = null;
+  sortCapacity = 0;
+  sortKeys = null;
+  sortOrder = null;
+  sortOrderTmp = null;
+  sortCounts = null;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "ParticleEmitterComponent";
+  }
+
+  init() {
+    this.transformComp = this.actor().getComponent("TransformComponent");
+  }
+
+  lateMove(dt, inputs) {
+    if (!this.started) {
+      this.started = true;
+      this.remainingDelay = this.startDelay;
+      this.lastMat = this.transformComp.getGlobalMat();
+      let warmUp = this.warmUpTime;
+      while (warmUp>0) {
+        this.step(dt);
+        warmUp = warmUp-dt;
+      }
+    }
+    this.step(dt);
+    if (this.removeActorOnFinish&&this.isFinished()) {
+      this.world().actors().remove(this.actor().getId());
+    }
+  }
+
+  emit(count) {
+    let mat = this.transformComp.getGlobalMat();
+    this.prepareFrames(mat);
+    for (let i = 0; i<count; ++i) {
+      this.spawn(mat.m03(), mat.m13(), mat.m23());
+    }
+    return this;
+  }
+
+  emitAt(count, pos, dir) {
+    this.spawnAt(count, pos.x(), pos.y(), pos.z(), dir.x(), dir.y(), dir.z());
+    return this;
+  }
+
+  restart() {
+    this.remainingDelay = this.startDelay;
+    this.cycleTime = 0;
+    this.cyclesCompleted = false;
+    this.rateRemainder = 0;
+    return this;
+  }
+
+  clear() {
+    this.pool.clear();
+    return this;
+  }
+
+  getNumParticles() {
+    return this.pool.getNumParticles();
+  }
+
+  isFinished() {
+    return this.cyclesCompleted&&this.pool.getNumParticles()==0;
+  }
+
+  getParticlesAabb() {
+    if (this.pool.getNumParticles()==0) {
+      return Aabb3.ZERO;
+    }
+    return Aabb3.create(this.bounds[0], this.bounds[1], this.bounds[2], this.bounds[3], this.bounds[4], this.bounds[5]);
+  }
+
+  isEmitting() {
+    return this.emitting;
+  }
+
+  setEmitting(emitting) {
+    this.emitting = emitting;
+    return this;
+  }
+
+  setMaxParticles(maxParticles) {
+    Guard.positive(maxParticles, "maxParticles must be positive");
+    this.pool = ParticlePool.create(maxParticles);
+    this.particleView = Particle.create(this.pool);
+    return this;
+  }
+
+  getRate() {
+    return this.rate;
+  }
+
+  setRate(rate) {
+    Guard.notNegative(rate, "rate cannot be negative");
+    this.rate = rate;
+    return this;
+  }
+
+  addBurst(burst) {
+    Guard.notNull(burst, "burst cannot be null");
+    this.bursts.add(burst);
+    return this;
+  }
+
+  setDuration(duration) {
+    Guard.positive(duration, "duration must be positive");
+    this.duration = duration;
+    return this;
+  }
+
+  setLooping(looping) {
+    this.looping = looping;
+    return this;
+  }
+
+  setStartDelay(startDelay) {
+    Guard.notNegative(startDelay, "startDelay cannot be negative");
+    this.startDelay = startDelay;
+    return this;
+  }
+
+  setWarmUpTime(warmUpTime) {
+    Guard.notNegative(warmUpTime, "warmUpTime cannot be negative");
+    this.warmUpTime = warmUpTime;
+    return this;
+  }
+
+  setRemoveActorOnFinish(removeActorOnFinish) {
+    this.removeActorOnFinish = removeActorOnFinish;
+    return this;
+  }
+
+  setSeed(seed) {
+    this.random = XorShift32RandomGenerator.create(seed);
+    return this;
+  }
+
+  setShape(shape) {
+    Guard.notNull(shape, "shape cannot be null");
+    this.shape = shape;
+    return this;
+  }
+
+  setDirection(direction) {
+    Guard.notNull(direction, "direction cannot be null");
+    this.direction = direction.normalize();
+    return this;
+  }
+
+  setShapeRadius(shapeRadius) {
+    Guard.notNegative(shapeRadius, "shapeRadius cannot be negative");
+    this.shapeRadius = shapeRadius;
+    return this;
+  }
+
+  setShapeAngle(shapeAngle) {
+    Guard.notNegative(shapeAngle, "shapeAngle cannot be negative");
+    this.shapeAngle = shapeAngle;
+    return this;
+  }
+
+  setShapeSize(shapeSize) {
+    Guard.notNull(shapeSize, "shapeSize cannot be null");
+    this.shapeSize = shapeSize;
+    return this;
+  }
+
+  setShapeShell(shapeShell) {
+    this.shapeShell = shapeShell;
+    return this;
+  }
+
+  setLifetime(min, max) {
+    Guard.positive(min, "min must be positive");
+    Guard.beTrue(max>=min, "max must be >= min");
+    this.minLifetime = min;
+    this.maxLifetime = max;
+    return this;
+  }
+
+  setSpeed(min, max) {
+    Guard.beTrue(max>=min, "max must be >= min");
+    this.minSpeed = min;
+    this.maxSpeed = max;
+    return this;
+  }
+
+  setSize(min, max) {
+    Guard.notNegative(min, "min cannot be negative");
+    Guard.beTrue(max>=min, "max must be >= min");
+    this.minSize = min;
+    this.maxSize = max;
+    return this;
+  }
+
+  setRotation(min, max) {
+    Guard.beTrue(max>=min, "max must be >= min");
+    this.minRotation = min;
+    this.maxRotation = max;
+    return this;
+  }
+
+  setRotationSpeed(min, max) {
+    Guard.beTrue(max>=min, "max must be >= min");
+    this.minRotationSpeed = min;
+    this.maxRotationSpeed = max;
+    return this;
+  }
+
+  setColor(color1, color2) {
+    Guard.notNull(color1, "color1 cannot be null");
+    Guard.notNull(color2, "color2 cannot be null");
+    this.color1 = color1;
+    this.color2 = color2;
+    return this;
+  }
+
+  setInheritVelocity(inheritVelocity) {
+    this.inheritVelocity = inheritVelocity;
+    return this;
+  }
+
+  setSpace(space) {
+    Guard.notNull(space, "space cannot be null");
+    this.space = space;
+    return this;
+  }
+
+  setGravity(gravity) {
+    Guard.notNull(gravity, "gravity cannot be null");
+    this.gravity = gravity;
+    return this;
+  }
+
+  setDrag(drag) {
+    Guard.notNegative(drag, "drag cannot be negative");
+    this.drag = drag;
+    return this;
+  }
+
+  setWind(wind) {
+    Guard.notNull(wind, "wind cannot be null");
+    this.wind = wind;
+    return this;
+  }
+
+  setRadialAcceleration(radialAcceleration) {
+    this.radialAcceleration = radialAcceleration;
+    return this;
+  }
+
+  setTangentialAcceleration(tangentialAcceleration) {
+    this.tangentialAcceleration = tangentialAcceleration;
+    return this;
+  }
+
+  setTurbulence(strength, frequency) {
+    this.turbulence = strength;
+    this.turbulenceFrequency = frequency;
+    return this;
+  }
+
+  setSizeOverLifetime(sizeOverLifetime) {
+    Guard.notNull(sizeOverLifetime, "sizeOverLifetime cannot be null");
+    this.sizeOverLifetime = sizeOverLifetime;
+    return this;
+  }
+
+  setColorOverLifetime(colorOverLifetime) {
+    Guard.notNull(colorOverLifetime, "colorOverLifetime cannot be null");
+    this.colorOverLifetime = colorOverLifetime;
+    return this;
+  }
+
+  setController(controller) {
+    this.controller = controller;
+    return this;
+  }
+
+  setCollisionMode(collisionMode) {
+    Guard.notNull(collisionMode, "collisionMode cannot be null");
+    this.collisionMode = collisionMode;
+    return this;
+  }
+
+  setCollisionLayer(collisionLayer) {
+    Guard.notNull(collisionLayer, "collisionLayer cannot be null");
+    this.collisionProfile = this.collisionProfile.withLayer(collisionLayer);
+    return this;
+  }
+
+  setCollisionRadius(collisionRadius) {
+    Guard.notNegative(collisionRadius, "collisionRadius cannot be negative");
+    this.collisionRadius = collisionRadius;
+    return this;
+  }
+
+  setBounce(bounciness, friction) {
+    Guard.notNegative(bounciness, "bounciness cannot be negative");
+    Guard.notNegative(friction, "friction cannot be negative");
+    this.bounciness = bounciness;
+    this.friction = friction;
+    return this;
+  }
+
+  setRestLifetime(min, max) {
+    Guard.positive(min, "min must be positive");
+    Guard.beTrue(max>=min, "max must be >= min");
+    this.minRestLifetime = min;
+    this.maxRestLifetime = max;
+    return this;
+  }
+
+  setRestSizeOverLifetime(restSizeOverLifetime) {
+    Guard.notNull(restSizeOverLifetime, "restSizeOverLifetime cannot be null");
+    this.restSizeOverLifetime = restSizeOverLifetime;
+    return this;
+  }
+
+  setRestColorOverLifetime(restColorOverLifetime) {
+    Guard.notNull(restColorOverLifetime, "restColorOverLifetime cannot be null");
+    this.restColorOverLifetime = restColorOverLifetime;
+    return this;
+  }
+
+  setCollisionEmitter(collisionEmitterKey, collisionEmitCount) {
+    Guard.notNull(collisionEmitterKey, "collisionEmitterKey cannot be null");
+    Guard.notNegative(collisionEmitCount, "collisionEmitCount cannot be negative");
+    this.collisionEmitterKey = collisionEmitterKey;
+    this.collisionEmitCount = collisionEmitCount;
+    return this;
+  }
+
+  isVisible() {
+    return this.visible;
+  }
+
+  setVisible(visible) {
+    this.visible = visible;
+    return this;
+  }
+
+  isCastShadows() {
+    return this.castShadows;
+  }
+
+  setCastShadows(castShadows) {
+    this.castShadows = castShadows;
+    return this;
+  }
+
+  setShadowOpacity(shadowOpacity) {
+    this.batch.setShadowOpacity(shadowOpacity);
+    return this;
+  }
+
+  setTexture(texture) {
+    this.batch.setTexture(texture, 1, 1);
+    this.numFrames = 1;
+    this.frameCycles = 0;
+    return this;
+  }
+
+  setTextureSheet(texture, numColumns, numRows, cycles) {
+    Guard.notNull(texture, "texture cannot be null");
+    Guard.notNegative(cycles, "cycles cannot be negative");
+    this.batch.setTexture(texture, numColumns, numRows);
+    this.numFrames = numColumns*numRows;
+    this.frameCycles = cycles;
+    return this;
+  }
+
+  setSoftness(softness) {
+    this.batch.setSoftness(softness);
+    return this;
+  }
+
+  setBlendType(blendType) {
+    this.batch.setBlendType(blendType);
+    return this;
+  }
+
+  setLit(lit) {
+    this.batch.setLit(lit);
+    return this;
+  }
+
+  setSorted(sorted) {
+    this.sorted = sorted;
+    return this;
+  }
+
+  setAlignment(alignment) {
+    Guard.notNull(alignment, "alignment cannot be null");
+    this.alignment = alignment;
+    return this;
+  }
+
+  setStretch(stretch) {
+    Guard.notNegative(stretch, "stretch cannot be negative");
+    this.stretch = stretch;
+    return this;
+  }
+
+  prepareBatch(camera) {
+    let num = this.pool.getNumParticles();
+    if (this.renderCapacity<num) {
+      this.renderCapacity = num*2<this.pool.getCapacity()?num*2:this.pool.getCapacity();
+      this.instanceData = [];
+    }
+    let sort = this.sorted&&num>1&&this.batch.getBlendType().equals(BlendType.ALPHA);
+    if (sort) {
+      this.sortParticles(camera.getView());
+    }
+    for (let i = 0; i<num; ++i) {
+      let idx = sort?this.sortOrder[i]:i;
+      this.writeInstance(idx*ParticlePool.STRIDE, i*ParticleBatch.INSTANCE_SIZE);
+    }
+    return num==0?this.batch.setParticles(this.batch.getData(), 0):this.batch.setParticles(this.instanceData, num);
+  }
+
+  getBatch() {
+    return this.batch;
+  }
+
+  step(dt) {
+    if (dt<=0) {
+      return ;
+    }
+    this.time = this.time+dt;
+    let mat = this.transformComp.getGlobalMat();
+    this.emitterVx = (mat.m03()-this.lastMat.m03())/dt;
+    this.emitterVy = (mat.m13()-this.lastMat.m13())/dt;
+    this.emitterVz = (mat.m23()-this.lastMat.m23())/dt;
+    this.prepareFrames(mat);
+    if (this.pool.getNumParticles()>0) {
+      if (this.space.equals(ParticleSpace.LOCAL)&&!mat.equals(this.lastMat)) {
+        this.followEmitter(mat.mul(this.lastMat.inv()));
+      }
+      this.applyForces(dt, mat);
+      this.moveParticles(dt);
+    }
+    if (this.emitting&&!this.cyclesCompleted) {
+      this.prepareFrames(mat);
+      this.emitAutomatically(dt, mat);
+    }
+    this.lastMat = mat;
+  }
+
+  emitAutomatically(dt, mat) {
+    let remaining = dt;
+    if (this.remainingDelay>0) {
+      let delay = FMath.min(this.remainingDelay, remaining);
+      this.remainingDelay = this.remainingDelay-delay;
+      remaining = remaining-delay;
+    }
+    let numByRate = this.rateRemainder;
+    let num = 0;
+    while (remaining>0&&!this.cyclesCompleted) {
+      let toEnd = this.duration-this.cycleTime;
+      let cycleEnd = remaining>=toEnd;
+      let slice = cycleEnd?toEnd:remaining;
+      let sliceEnd = cycleEnd?this.duration:this.cycleTime+slice;
+      numByRate = numByRate+slice*this.rate;
+      for (let i = 0; i<this.bursts.size(); ++i) {
+        let burst = this.bursts.get(i);
+        let fires = burst.getNumFires(this.cycleTime, sliceEnd);
+        for (let j = 0; j<fires; ++j) {
+          num = num+this.random.nextInt(burst.getMinCount(), burst.getMaxCount()+1);
+        }
+      }
+      remaining = remaining-slice;
+      this.cycleTime = sliceEnd;
+      if (cycleEnd) {
+        this.cycleTime = 0;
+        this.cyclesCompleted = !this.looping;
+      }
+    }
+    let byRate = FMath.trunc(numByRate);
+    this.rateRemainder = numByRate-byRate;
+    num = num+byRate;
+    let pathX = mat.m03()-this.lastMat.m03();
+    let pathY = mat.m13()-this.lastMat.m13();
+    let pathZ = mat.m23()-this.lastMat.m23();
+    for (let i = 0; i<num&&!this.pool.isFull(); ++i) {
+      let back = this.random.nextFloat(0, 1);
+      this.spawn(mat.m03()-pathX*back, mat.m13()-pathY*back, mat.m23()-pathZ*back);
+    }
+  }
+
+  prepareFrames(mat) {
+    this.boxFrame[0] = mat.m00();
+    this.boxFrame[1] = mat.m10();
+    this.boxFrame[2] = mat.m20();
+    this.boxFrame[3] = mat.m01();
+    this.boxFrame[4] = mat.m11();
+    this.boxFrame[5] = mat.m21();
+    this.boxFrame[6] = mat.m02();
+    this.boxFrame[7] = mat.m12();
+    this.boxFrame[8] = mat.m22();
+    this.prepareDirFrame(mat.m00()*this.direction.x()+mat.m01()*this.direction.y()+mat.m02()*this.direction.z(), mat.m10()*this.direction.x()+mat.m11()*this.direction.y()+mat.m12()*this.direction.z(), mat.m20()*this.direction.x()+mat.m21()*this.direction.y()+mat.m22()*this.direction.z());
+  }
+
+  prepareDirFrame(dx, dy, dz) {
+    let ux = 0;
+    let uy = -dz;
+    let uz = dy;
+    if (FMath.abs(dx)>0.7) {
+      ux = dz;
+      uy = 0;
+      uz = -dx;
+    }
+    let mag = FMath.sqrt(ux*ux+uy*uy+uz*uz);
+    ux = ux/mag;
+    uy = uy/mag;
+    uz = uz/mag;
+    this.dirFrame[0] = ux;
+    this.dirFrame[1] = uy;
+    this.dirFrame[2] = uz;
+    this.dirFrame[3] = dx;
+    this.dirFrame[4] = dy;
+    this.dirFrame[5] = dz;
+    this.dirFrame[6] = uy*dz-uz*dy;
+    this.dirFrame[7] = uz*dx-ux*dz;
+    this.dirFrame[8] = ux*dy-uy*dx;
+  }
+
+  spawnAt(count, px, py, pz, dx, dy, dz) {
+    this.prepareDirFrame(dx, dy, dz);
+    for (let i = 0; i<9; ++i) {
+      this.boxFrame[i] = this.dirFrame[i];
+    }
+    for (let i = 0; i<count; ++i) {
+      this.spawn(px, py, pz);
+    }
+  }
+
+  spawn(ox, oy, oz) {
+    if (this.pool.isFull()) {
+      return ;
+    }
+    let px = 0;
+    let py = 0;
+    let pz = 0;
+    let dx = 0;
+    let dy = 1;
+    let dz = 0;
+    if (this.shape.equals(ParticleEmitterShape.SPHERE)||this.shape.equals(ParticleEmitterShape.HEMISPHERE)) {
+      let half = this.shape.equals(ParticleEmitterShape.HEMISPHERE);
+      let phi = this.random.nextFloat(0, 2*FMath.PI);
+      dy = this.random.nextFloat(half?0:-1, 1);
+      let side = FMath.sqrt(1-dy*dy);
+      dx = side*FMath.cos(phi);
+      dz = side*FMath.sin(phi);
+      let r = this.shapeShell?this.shapeRadius:this.shapeRadius*FMath.pow(this.random.nextFloat(0, 1), 1/3);
+      px = dx*r;
+      py = dy*r;
+      pz = dz*r;
+    }
+    else if (this.shape.equals(ParticleEmitterShape.CONE)) {
+      let phi = this.random.nextFloat(0, 2*FMath.PI);
+      let k = this.shapeShell?1:FMath.sqrt(this.random.nextFloat(0, 1));
+      let side = FMath.sin(this.shapeAngle*k);
+      dy = FMath.cos(this.shapeAngle*k);
+      dx = side*FMath.cos(phi);
+      dz = side*FMath.sin(phi);
+      px = this.shapeRadius*k*FMath.cos(phi);
+      pz = this.shapeRadius*k*FMath.sin(phi);
+    }
+    else {
+      if (this.shapeAngle>0) {
+        let phi = this.random.nextFloat(0, 2*FMath.PI);
+        dy = this.random.nextFloat(FMath.cos(this.shapeAngle), 1);
+        let side = FMath.sqrt(1-dy*dy);
+        dx = side*FMath.cos(phi);
+        dz = side*FMath.sin(phi);
+      }
+      if (this.shape.equals(ParticleEmitterShape.CIRCLE)) {
+        let phi = this.random.nextFloat(0, 2*FMath.PI);
+        let r = this.shapeShell?this.shapeRadius:this.shapeRadius*FMath.sqrt(this.random.nextFloat(0, 1));
+        px = r*FMath.cos(phi);
+        pz = r*FMath.sin(phi);
+      }
+      else if (this.shape.equals(ParticleEmitterShape.BOX)) {
+        px = this.shapeSize.x()*this.random.nextFloat(-0.5, 0.5);
+        py = this.shapeSize.y()*this.random.nextFloat(-0.5, 0.5);
+        pz = this.shapeSize.z()*this.random.nextFloat(-0.5, 0.5);
+      }
+    }
+    let pf = this.shape.equals(ParticleEmitterShape.BOX)?this.boxFrame:this.dirFrame;
+    let df = this.dirFrame;
+    let speed = this.random.nextFloat(this.minSpeed, this.maxSpeed);
+    let idx = this.pool.add();
+    let o = idx*ParticlePool.STRIDE;
+    let data = this.pool.getData();
+    data[o+ParticlePool.POS] = ox+pf[0]*px+pf[3]*py+pf[6]*pz;
+    data[o+ParticlePool.POS+1] = oy+pf[1]*px+pf[4]*py+pf[7]*pz;
+    data[o+ParticlePool.POS+2] = oz+pf[2]*px+pf[5]*py+pf[8]*pz;
+    data[o+ParticlePool.VEL] = (df[0]*dx+df[3]*dy+df[6]*dz)*speed+this.emitterVx*this.inheritVelocity;
+    data[o+ParticlePool.VEL+1] = (df[1]*dx+df[4]*dy+df[7]*dz)*speed+this.emitterVy*this.inheritVelocity;
+    data[o+ParticlePool.VEL+2] = (df[2]*dx+df[5]*dy+df[8]*dz)*speed+this.emitterVz*this.inheritVelocity;
+    data[o+ParticlePool.LIFETIME] = this.random.nextFloat(this.minLifetime, this.maxLifetime);
+    data[o+ParticlePool.SIZE] = this.random.nextFloat(this.minSize, this.maxSize);
+    data[o+ParticlePool.ROT] = this.random.nextFloat(this.minRotation, this.maxRotation);
+    data[o+ParticlePool.ROT_SPEED] = this.random.nextFloat(this.minRotationSpeed, this.maxRotationSpeed);
+    data[o+ParticlePool.FRAME] = this.random.nextFloat(0, 1);
+    let ck = this.random.nextFloat(0, 1);
+    data[o+ParticlePool.COLOR] = this.color1.r()+(this.color2.r()-this.color1.r())*ck;
+    data[o+ParticlePool.COLOR+1] = this.color1.g()+(this.color2.g()-this.color1.g())*ck;
+    data[o+ParticlePool.COLOR+2] = this.color1.b()+(this.color2.b()-this.color1.b())*ck;
+    data[o+ParticlePool.COLOR+3] = this.color1.a()+(this.color2.a()-this.color1.a())*ck;
+    if (this.controller!=null) {
+      this.controller.onSpawn(this.particleView.pointTo(idx));
+    }
+    if (this.pool.getNumParticles()==1) {
+      this.resetBounds();
+    }
+    this.expandBounds(o);
+  }
+
+  followEmitter(delta) {
+    let data = this.pool.getData();
+    let num = this.pool.getNumParticles();
+    for (let i = 0; i<num; ++i) {
+      let o = i*ParticlePool.STRIDE;
+      if (data[o+ParticlePool.STATE]>0) {
+        continue;
+      }
+      let x = data[o+ParticlePool.POS];
+      let y = data[o+ParticlePool.POS+1];
+      let z = data[o+ParticlePool.POS+2];
+      data[o+ParticlePool.POS] = delta.m00()*x+delta.m01()*y+delta.m02()*z+delta.m03();
+      data[o+ParticlePool.POS+1] = delta.m10()*x+delta.m11()*y+delta.m12()*z+delta.m13();
+      data[o+ParticlePool.POS+2] = delta.m20()*x+delta.m21()*y+delta.m22()*z+delta.m23();
+      x = data[o+ParticlePool.VEL];
+      y = data[o+ParticlePool.VEL+1];
+      z = data[o+ParticlePool.VEL+2];
+      data[o+ParticlePool.VEL] = delta.m00()*x+delta.m01()*y+delta.m02()*z;
+      data[o+ParticlePool.VEL+1] = delta.m10()*x+delta.m11()*y+delta.m12()*z;
+      data[o+ParticlePool.VEL+2] = delta.m20()*x+delta.m21()*y+delta.m22()*z;
+    }
+  }
+
+  applyForces(dt, mat) {
+    let data = this.pool.getData();
+    let gx = this.gravity.x()*dt;
+    let gy = this.gravity.y()*dt;
+    let gz = this.gravity.z()*dt;
+    let dragK = this.drag*dt/(1+this.drag*dt);
+    let wx = this.wind.x();
+    let wy = this.wind.y();
+    let wz = this.wind.z();
+    let cx = mat.m03();
+    let cy = mat.m13();
+    let cz = mat.m23();
+    let centric = this.radialAcceleration!=0||this.tangentialAcceleration!=0;
+    let turbK = this.turbulence*0.5*dt;
+    let tf = this.turbulenceFrequency;
+    let tt = this.time*tf;
+    for (let i = this.pool.getNumParticles()-1; i>=0; --i) {
+      let o = i*ParticlePool.STRIDE;
+      let age = data[o+ParticlePool.AGE]+dt;
+      if (age>=data[o+ParticlePool.LIFETIME]) {
+        this.pool.remove(i);
+        continue;
+      }
+      data[o+ParticlePool.AGE] = age;
+      if (data[o+ParticlePool.STATE]==ParticlePool.STATE_FLYING) {
+        let vx = data[o+ParticlePool.VEL]+gx;
+        let vy = data[o+ParticlePool.VEL+1]+gy;
+        let vz = data[o+ParticlePool.VEL+2]+gz;
+        if (centric) {
+          let rx = data[o+ParticlePool.POS]-cx;
+          let ry = data[o+ParticlePool.POS+1]-cy;
+          let rz = data[o+ParticlePool.POS+2]-cz;
+          let rmag = FMath.sqrt(rx*rx+ry*ry+rz*rz);
+          if (rmag>0.0001) {
+            let rk = this.radialAcceleration*dt/rmag;
+            vx = vx+rx*rk;
+            vy = vy+ry*rk;
+            vz = vz+rz*rk;
+          }
+          let tx = this.dirFrame[4]*rz-this.dirFrame[5]*ry;
+          let ty = this.dirFrame[5]*rx-this.dirFrame[3]*rz;
+          let tz = this.dirFrame[3]*ry-this.dirFrame[4]*rx;
+          let tmag = FMath.sqrt(tx*tx+ty*ty+tz*tz);
+          if (tmag>0.0001) {
+            let tk = this.tangentialAcceleration*dt/tmag;
+            vx = vx+tx*tk;
+            vy = vy+ty*tk;
+            vz = vz+tz*tk;
+          }
+        }
+        if (turbK!=0) {
+          let x = data[o+ParticlePool.POS]*tf;
+          let y = data[o+ParticlePool.POS+1]*tf;
+          let z = data[o+ParticlePool.POS+2]*tf;
+          vx = vx+turbK*(FMath.sin(y+tt)+FMath.sin(1.7*z-1.3*tt));
+          vy = vy+turbK*(FMath.sin(z+1.1*tt+2)+FMath.sin(1.7*x-0.9*tt));
+          vz = vz+turbK*(FMath.sin(x+0.8*tt+4)+FMath.sin(1.7*y-1.2*tt));
+        }
+        if (dragK>0) {
+          vx = vx+(wx-vx)*dragK;
+          vy = vy+(wy-vy)*dragK;
+          vz = vz+(wz-vz)*dragK;
+        }
+        data[o+ParticlePool.VEL] = vx;
+        data[o+ParticlePool.VEL+1] = vy;
+        data[o+ParticlePool.VEL+2] = vz;
+        data[o+ParticlePool.ROT] = data[o+ParticlePool.ROT]+data[o+ParticlePool.ROT_SPEED]*dt;
+      }
+      if (this.controller!=null) {
+        this.controller.onMove(this.particleView.pointTo(i), dt);
+      }
+    }
+  }
+
+  moveParticles(dt) {
+    let collisions = this.loadColliders(dt);
+    let collisionEmitter = null;
+    if (collisions&&this.collisionEmitterKey!=null) {
+      collisionEmitter = this.actor().getComponentByKey("ParticleEmitterComponent", this.collisionEmitterKey);
+    }
+    let data = this.pool.getData();
+    this.resetBounds();
+    for (let i = this.pool.getNumParticles()-1; i>=0; --i) {
+      let o = i*ParticlePool.STRIDE;
+      if (data[o+ParticlePool.STATE]==ParticlePool.STATE_FLYING) {
+        let x0 = data[o+ParticlePool.POS];
+        let y0 = data[o+ParticlePool.POS+1];
+        let z0 = data[o+ParticlePool.POS+2];
+        let x1 = x0+data[o+ParticlePool.VEL]*dt;
+        let y1 = y0+data[o+ParticlePool.VEL+1]*dt;
+        let z1 = z0+data[o+ParticlePool.VEL+2]*dt;
+        if (collisions&&this.colliders.cast(x0, y0, z0, x1, y1, z1, this.collisionRadius)) {
+          let t = this.colliders.getHitT();
+          data[o+ParticlePool.POS] = x0+(x1-x0)*t;
+          data[o+ParticlePool.POS+1] = y0+(y1-y0)*t;
+          data[o+ParticlePool.POS+2] = z0+(z1-z0)*t;
+          let alive = this.resolveCollision(i, collisionEmitter);
+          if (!alive) {
+            this.pool.remove(i);
+            continue;
+          }
+        }
+        else {
+          data[o+ParticlePool.POS] = x1;
+          data[o+ParticlePool.POS+1] = y1;
+          data[o+ParticlePool.POS+2] = z1;
+        }
+      }
+      this.expandBounds(o);
+    }
+  }
+
+  loadColliders(dt) {
+    if (this.collisionMode.equals(ParticleCollisionMode.NONE)) {
+      return false;
+    }
+    let data = this.pool.getData();
+    let num = this.pool.getNumParticles();
+    let flying = false;
+    let minX = 0;
+    let minY = 0;
+    let minZ = 0;
+    let maxX = 0;
+    let maxY = 0;
+    let maxZ = 0;
+    for (let i = 0; i<num; ++i) {
+      let o = i*ParticlePool.STRIDE;
+      if (data[o+ParticlePool.STATE]>0) {
+        continue;
+      }
+      let x0 = data[o+ParticlePool.POS];
+      let y0 = data[o+ParticlePool.POS+1];
+      let z0 = data[o+ParticlePool.POS+2];
+      let x1 = x0+data[o+ParticlePool.VEL]*dt;
+      let y1 = y0+data[o+ParticlePool.VEL+1]*dt;
+      let z1 = z0+data[o+ParticlePool.VEL+2]*dt;
+      if (!flying) {
+        flying = true;
+        minX = x0;
+        minY = y0;
+        minZ = z0;
+        maxX = x0;
+        maxY = y0;
+        maxZ = z0;
+      }
+      minX = FMath.min(minX, FMath.min(x0, x1));
+      minY = FMath.min(minY, FMath.min(y0, y1));
+      minZ = FMath.min(minZ, FMath.min(z0, z1));
+      maxX = FMath.max(maxX, FMath.max(x0, x1));
+      maxY = FMath.max(maxY, FMath.max(y0, y1));
+      maxZ = FMath.max(maxZ, FMath.max(z0, z1));
+    }
+    if (!flying) {
+      return false;
+    }
+    let r = this.collisionRadius;
+    let cols = this.world().collisions().getAabbIntersections(Aabb3.create(minX-r, minY-r, minZ-r, maxX+r, maxY+r, maxZ+r), this.collisionProfile);
+    this.colliders.load(cols);
+    return this.colliders.getNumColliders()>0;
+  }
+
+  resolveCollision(idx, collisionEmitter) {
+    let data = this.pool.getData();
+    let o = idx*ParticlePool.STRIDE;
+    let nx = this.colliders.getHitNx();
+    let ny = this.colliders.getHitNy();
+    let nz = this.colliders.getHitNz();
+    if (collisionEmitter!=null) {
+      let back = ParticleEmitterComponent.SURFACE_OFFSET-this.collisionRadius;
+      collisionEmitter.spawnAt(this.collisionEmitCount, data[o+ParticlePool.POS]+nx*back, data[o+ParticlePool.POS+1]+ny*back, data[o+ParticlePool.POS+2]+nz*back, nx, ny, nz);
+    }
+    let alive = true;
+    if (this.collisionMode.equals(ParticleCollisionMode.KILL)) {
+      alive = false;
+    }
+    else if (this.collisionMode.equals(ParticleCollisionMode.STICK)) {
+      this.rest(o, nx, ny, nz);
+    }
+    else if (this.collisionMode.equals(ParticleCollisionMode.BOUNCE)) {
+      let vx = data[o+ParticlePool.VEL];
+      let vy = data[o+ParticlePool.VEL+1];
+      let vz = data[o+ParticlePool.VEL+2];
+      let vn = vx*nx+vy*ny+vz*nz;
+      let keep = 1-FMath.min(this.friction, 1);
+      vx = (vx-nx*vn)*keep;
+      vy = (vy-ny*vn)*keep;
+      vz = (vz-nz*vn)*keep;
+      let up = -vn*this.bounciness;
+      if (up<ParticleEmitterComponent.REST_SPEED) {
+        up = 0;
+      }
+      let hold = -(nx*this.gravity.x()+ny*this.gravity.y()+nz*this.gravity.z());
+      if (up==0&&vx*vx+vy*vy+vz*vz<ParticleEmitterComponent.REST_SPEED*ParticleEmitterComponent.REST_SPEED&&hold>0.5*this.gravity.mag()) {
+        this.rest(o, nx, ny, nz);
+      }
+      else {
+        data[o+ParticlePool.VEL] = vx+nx*up;
+        data[o+ParticlePool.VEL+1] = vy+ny*up;
+        data[o+ParticlePool.VEL+2] = vz+nz*up;
+        data[o+ParticlePool.POS] = data[o+ParticlePool.POS]+nx*0.001;
+        data[o+ParticlePool.POS+1] = data[o+ParticlePool.POS+1]+ny*0.001;
+        data[o+ParticlePool.POS+2] = data[o+ParticlePool.POS+2]+nz*0.001;
+      }
+    }
+    else {
+      throw new Error("unsupported collision mode: "+this.collisionMode);
+    }
+    if (this.controller!=null) {
+      this.controller.onCollision(this.particleView.pointTo(idx), nx, ny, nz);
+    }
+    return alive;
+  }
+
+  rest(o, nx, ny, nz) {
+    let data = this.pool.getData();
+    let back = ParticleEmitterComponent.SURFACE_OFFSET-this.collisionRadius;
+    data[o+ParticlePool.POS] = data[o+ParticlePool.POS]+nx*back;
+    data[o+ParticlePool.POS+1] = data[o+ParticlePool.POS+1]+ny*back;
+    data[o+ParticlePool.POS+2] = data[o+ParticlePool.POS+2]+nz*back;
+    data[o+ParticlePool.VEL] = 0;
+    data[o+ParticlePool.VEL+1] = 0;
+    data[o+ParticlePool.VEL+2] = 0;
+    data[o+ParticlePool.NORMAL] = nx;
+    data[o+ParticlePool.NORMAL+1] = ny;
+    data[o+ParticlePool.NORMAL+2] = nz;
+    data[o+ParticlePool.STATE] = ParticlePool.STATE_RESTING;
+    if (this.maxRestLifetime>0) {
+      let t = data[o+ParticlePool.AGE]/data[o+ParticlePool.LIFETIME];
+      data[o+ParticlePool.SIZE] = data[o+ParticlePool.SIZE]*this.sizeOverLifetime.evaluate(t);
+      this.colorOverLifetime.evaluate(t, this.colorBuf);
+      for (let i = 0; i<4; ++i) {
+        data[o+ParticlePool.COLOR+i] = data[o+ParticlePool.COLOR+i]*this.colorBuf[i];
+      }
+      data[o+ParticlePool.AGE] = 0;
+      data[o+ParticlePool.LIFETIME] = this.random.nextFloat(this.minRestLifetime, this.maxRestLifetime);
+      data[o+ParticlePool.STATE] = ParticlePool.STATE_RESTING_NEW_LIFE;
+    }
+  }
+
+  resetBounds() {
+    for (let i = 0; i<3; ++i) {
+      this.bounds[i] = Float.POSITIVE_INFINITY;
+      this.bounds[i+3] = Float.NEGATIVE_INFINITY;
+    }
+  }
+
+  expandBounds(o) {
+    let data = this.pool.getData();
+    let state = data[o+ParticlePool.STATE];
+    let curve = state==ParticlePool.STATE_RESTING_NEW_LIFE?this.restSizeOverLifetime:this.sizeOverLifetime;
+    let ext = data[o+ParticlePool.SIZE]*curve.getMax()*ParticleEmitterComponent.QUAD_RADIUS;
+    if (state==ParticlePool.STATE_FLYING&&this.alignment.equals(ParticleAlignment.VELOCITY)) {
+      let vx = data[o+ParticlePool.VEL];
+      let vy = data[o+ParticlePool.VEL+1];
+      let vz = data[o+ParticlePool.VEL+2];
+      ext = ext*2+this.stretch*FMath.sqrt(vx*vx+vy*vy+vz*vz);
+    }
+    for (let i = 0; i<3; ++i) {
+      let p = data[o+ParticlePool.POS+i];
+      if (p-ext<this.bounds[i]) {
+        this.bounds[i] = p-ext;
+      }
+      if (p+ext>this.bounds[i+3]) {
+        this.bounds[i+3] = p+ext;
+      }
+    }
+  }
+
+  writeInstance(o, w) {
+    let data = this.pool.getData();
+    let out = this.instanceData;
+    let state = data[o+ParticlePool.STATE];
+    let newLife = state==ParticlePool.STATE_RESTING_NEW_LIFE;
+    let lifetime = data[o+ParticlePool.LIFETIME];
+    let t = lifetime>0?FMath.min(data[o+ParticlePool.AGE]/lifetime, 1):1;
+    let size = data[o+ParticlePool.SIZE]*(newLife?this.restSizeOverLifetime.evaluate(t):this.sizeOverLifetime.evaluate(t));
+    let height = size;
+    let ax = 0;
+    let ay = 1;
+    let az = 0;
+    let align = ParticleBatch.ALIGN_BILLBOARD;
+    if (state>0) {
+      align = ParticleBatch.ALIGN_SURFACE;
+      ax = data[o+ParticlePool.NORMAL];
+      ay = data[o+ParticlePool.NORMAL+1];
+      az = data[o+ParticlePool.NORMAL+2];
+    }
+    else if (this.alignment.equals(ParticleAlignment.HORIZONTAL)) {
+      align = ParticleBatch.ALIGN_PLANE;
+    }
+    else if (this.alignment.equals(ParticleAlignment.VELOCITY)) {
+      align = ParticleBatch.ALIGN_AXIS;
+      let vx = data[o+ParticlePool.VEL];
+      let vy = data[o+ParticlePool.VEL+1];
+      let vz = data[o+ParticlePool.VEL+2];
+      let speed = FMath.sqrt(vx*vx+vy*vy+vz*vz);
+      if (speed>0.0001) {
+        ax = vx/speed;
+        ay = vy/speed;
+        az = vz/speed;
+      }
+      height = size+speed*this.stretch;
+    }
+    let frame = 0;
+    if (this.numFrames>1) {
+      if (this.frameCycles==0) {
+        frame = FMath.trunc(data[o+ParticlePool.FRAME]*this.numFrames);
+      }
+      else if (newLife) {
+        frame = this.numFrames-1;
+      }
+      else {
+        let cycle = t*this.frameCycles;
+        frame = FMath.trunc((cycle-FMath.trunc(cycle))*this.numFrames);
+      }
+    }
+    if (newLife) {
+      this.restColorOverLifetime.evaluate(t, this.colorBuf);
+    }
+    else {
+      this.colorOverLifetime.evaluate(t, this.colorBuf);
+    }
+    out[w] = data[o+ParticlePool.POS];
+    out[w+1] = data[o+ParticlePool.POS+1];
+    out[w+2] = data[o+ParticlePool.POS+2];
+    out[w+3] = data[o+ParticlePool.ROT];
+    out[w+4] = ax;
+    out[w+5] = ay;
+    out[w+6] = az;
+    out[w+7] = align;
+    out[w+8] = data[o+ParticlePool.COLOR]*this.colorBuf[0];
+    out[w+9] = data[o+ParticlePool.COLOR+1]*this.colorBuf[1];
+    out[w+10] = data[o+ParticlePool.COLOR+2]*this.colorBuf[2];
+    out[w+11] = data[o+ParticlePool.COLOR+3]*this.colorBuf[3];
+    out[w+12] = size;
+    out[w+13] = height;
+    out[w+14] = frame;
+  }
+
+  sortParticles(view) {
+    let num = this.pool.getNumParticles();
+    if (this.sortCapacity<num) {
+      this.sortCapacity = num*2<this.pool.getCapacity()?num*2:this.pool.getCapacity();
+      this.sortKeys = [];
+      this.sortOrder = [];
+      this.sortOrderTmp = [];
+      this.sortCounts = [];
+      for (let i = 0; i<this.sortCapacity; ++i) {
+        this.sortKeys[i] = 0;
+        this.sortOrder[i] = 0;
+        this.sortOrderTmp[i] = 0;
+      }
+    }
+    let data = this.pool.getData();
+    let vx = view.m20();
+    let vy = view.m21();
+    let vz = view.m22();
+    let min = Float.POSITIVE_INFINITY;
+    let max = Float.NEGATIVE_INFINITY;
+    for (let i = 0; i<num; ++i) {
+      let o = i*ParticlePool.STRIDE;
+      let d = data[o+ParticlePool.POS]*vx+data[o+ParticlePool.POS+1]*vy+data[o+ParticlePool.POS+2]*vz;
+      min = d<min?d:min;
+      max = d>max?d:max;
+    }
+    let scale = max>min?65500/(max-min):0;
+    for (let i = 0; i<num; ++i) {
+      let o = i*ParticlePool.STRIDE;
+      let d = data[o+ParticlePool.POS]*vx+data[o+ParticlePool.POS+1]*vy+data[o+ParticlePool.POS+2]*vz;
+      this.sortKeys[i] = FMath.trunc((d-min)*scale);
+      this.sortOrderTmp[i] = i;
+    }
+    this.sortPass(num, 0, this.sortOrderTmp, this.sortOrder);
+    this.sortPass(num, 8, this.sortOrder, this.sortOrderTmp);
+    let swap = this.sortOrder;
+    this.sortOrder = this.sortOrderTmp;
+    this.sortOrderTmp = swap;
+  }
+
+  sortPass(num, shift, src, dst) {
+    for (let i = 0; i<ParticleEmitterComponent.SORT_BUCKETS; ++i) {
+      this.sortCounts[i] = 0;
+    }
+    for (let i = 0; i<num; ++i) {
+      let bucket = (this.sortKeys[i]>>shift)&255;
+      this.sortCounts[bucket] = this.sortCounts[bucket]+1;
+    }
+    let start = 0;
+    for (let i = 0; i<ParticleEmitterComponent.SORT_BUCKETS; ++i) {
+      let count = this.sortCounts[i];
+      this.sortCounts[i] = start;
+      start = start+count;
+    }
+    for (let i = 0; i<num; ++i) {
+      let idx = src[i];
+      let bucket = (this.sortKeys[idx]>>shift)&255;
+      dst[this.sortCounts[bucket]] = idx;
+      this.sortCounts[bucket] = this.sortCounts[bucket]+1;
+    }
+  }
+
+  toString() {
+  }
+
+  static create(key) {
+    return new ParticleEmitterComponent(key);
+  }
+
+}
+classRegistry.ParticleEmitterComponent = ParticleEmitterComponent;
 class PoiComponent extends Behavior {
   pos;
   transform;
@@ -35243,6 +38050,7 @@ class CollisionLayer {
   static EXPLOSION = CollisionLayer.of("EXPLOSION");
   static TRIGGER = CollisionLayer.of("TRIGGER");
   static SENSOR = CollisionLayer.of("SENSOR");
+  static PARTICLE = CollisionLayer.of("PARTICLE");
   mId;
   constructor() {
   }
@@ -35339,7 +38147,7 @@ class CollisionLayerMatrix {
   }
 
   static standard() {
-    return CollisionLayerMatrix.empty().plusLayer(CollisionLayer.WORLD, false, Collections.emptySet()).plusLayer(CollisionLayer.OBJECT, true, Dut.set(CollisionLayer.WORLD)).plusLayer(CollisionLayer.BODY, true, Dut.set(CollisionLayer.WORLD, CollisionLayer.OBJECT)).plusLayer(CollisionLayer.BODY_DEAD, false, Dut.set(CollisionLayer.WORLD)).plusLayer(CollisionLayer.HURTBOX, false, Collections.emptySet()).plusLayer(CollisionLayer.HITBOX, false, Dut.set(CollisionLayer.OBJECT, CollisionLayer.HURTBOX)).plusLayer(CollisionLayer.PROJECTILE, false, Dut.set(CollisionLayer.WORLD, CollisionLayer.OBJECT, CollisionLayer.HURTBOX)).plusLayer(CollisionLayer.EXPLOSION, false, Dut.set(CollisionLayer.WORLD, CollisionLayer.OBJECT, CollisionLayer.HURTBOX)).plusLayer(CollisionLayer.TRIGGER, false, Dut.set(CollisionLayer.BODY)).plusLayer(CollisionLayer.SENSOR, false, Dut.set(CollisionLayer.WORLD, CollisionLayer.BODY));
+    return CollisionLayerMatrix.empty().plusLayer(CollisionLayer.WORLD, false, Collections.emptySet()).plusLayer(CollisionLayer.OBJECT, true, Dut.set(CollisionLayer.WORLD)).plusLayer(CollisionLayer.BODY, true, Dut.set(CollisionLayer.WORLD, CollisionLayer.OBJECT)).plusLayer(CollisionLayer.BODY_DEAD, false, Dut.set(CollisionLayer.WORLD)).plusLayer(CollisionLayer.HURTBOX, false, Collections.emptySet()).plusLayer(CollisionLayer.HITBOX, false, Dut.set(CollisionLayer.OBJECT, CollisionLayer.HURTBOX)).plusLayer(CollisionLayer.PROJECTILE, false, Dut.set(CollisionLayer.WORLD, CollisionLayer.OBJECT, CollisionLayer.HURTBOX)).plusLayer(CollisionLayer.EXPLOSION, false, Dut.set(CollisionLayer.WORLD, CollisionLayer.OBJECT, CollisionLayer.HURTBOX)).plusLayer(CollisionLayer.TRIGGER, false, Dut.set(CollisionLayer.BODY)).plusLayer(CollisionLayer.SENSOR, false, Dut.set(CollisionLayer.WORLD, CollisionLayer.BODY)).plusLayer(CollisionLayer.PARTICLE, false, Dut.set(CollisionLayer.WORLD));
   }
 
 }
@@ -35608,12 +38416,12 @@ class CollisionGrid {
     let spaceMin = this.space.min();
     let res = new HashSet();
     aabb = Aabb3.create(aabb.min().sub(spaceMin), aabb.max().sub(spaceMin));
-    let minX = Math.min(this.numCellsX, Math.max(0, FMath.trunc(aabb.min().x()/this.cellSize)));
-    let minY = Math.min(this.numCellsY, Math.max(0, FMath.trunc(aabb.min().y()/this.cellSize)));
-    let minZ = Math.min(this.numCellsZ, Math.max(0, FMath.trunc(aabb.min().z()/this.cellSize)));
-    let maxX = Math.min(this.numCellsX, Math.max(0, FMath.trunc(aabb.max().x()/this.cellSize)));
-    let maxY = Math.min(this.numCellsY, Math.max(0, FMath.trunc(aabb.max().y()/this.cellSize)));
-    let maxZ = Math.min(this.numCellsZ, Math.max(0, FMath.trunc(aabb.max().z()/this.cellSize)));
+    let minX = Math.min(this.numCellsX-1, Math.max(0, FMath.trunc(aabb.min().x()/this.cellSize)));
+    let minY = Math.min(this.numCellsY-1, Math.max(0, FMath.trunc(aabb.min().y()/this.cellSize)));
+    let minZ = Math.min(this.numCellsZ-1, Math.max(0, FMath.trunc(aabb.min().z()/this.cellSize)));
+    let maxX = Math.min(this.numCellsX-1, Math.max(0, FMath.trunc(aabb.max().x()/this.cellSize)));
+    let maxY = Math.min(this.numCellsY-1, Math.max(0, FMath.trunc(aabb.max().y()/this.cellSize)));
+    let maxZ = Math.min(this.numCellsZ-1, Math.max(0, FMath.trunc(aabb.max().z()/this.cellSize)));
     for (let x = minX; x<=maxX; ++x) {
       for (let y = minY; y<=maxY; ++y) {
         for (let z = minZ; z<=maxZ; ++z) {
@@ -35940,6 +38748,24 @@ class BroadphaseCollisionManager {
           if (col) {
             res.add(ca);
           }
+        }
+      }
+    }
+    return res;
+  }
+
+  getAabbIntersections(aabb, profile) {
+    let candidates = this.broadphase.getCandidates(aabb);
+    let res = new ArrayList();
+    for (let actorId of candidates) {
+      if (!profile.actorMatches(this.actors.get(actorId))) {
+        continue;
+      }
+      let cols = this.actorColliders.get(actorId);
+      for (let i = 0; i<cols.size(); ++i) {
+        let ca = cols.get(i);
+        if (ca.isActive()&&this.layerMatrix.canCollide(ca.getLayer(), profile.getLayer())&&ca.getGlobalAabb().isIntersect(aabb)) {
+          res.add(ca);
         }
       }
     }
@@ -38051,7 +40877,13 @@ class RigidBodyWorld extends World {
     let models = this.getRenderables(this.actorTree);
     let skyboxes = this.getSkyboxes(this.actorTree);
     let fog = this.getFog(this.actorTree);
+    let emitters = this.getParticleEmitters(this.actorTree);
     let worldAabb = this.collisionManager.getWorldAabb();
+    for (let emitter of emitters) {
+      if (emitter.isCastShadows()) {
+        worldAabb = worldAabb.union(emitter.getParticlesAabb());
+      }
+    }
     for (let cidx = 0; cidx<cameras.size(); ++cidx) {
       this.gDriver.clearBuffers(BufferId.DEPTH);
       let camera = cameras.get(cidx).getCamera();
@@ -38059,6 +40891,12 @@ class RigidBodyWorld extends World {
       let skyboxCamera = cameras.get(cidx).getSkyboxCamera();
       let lights = this.getLights(camera, cameraFrustum, worldAabb, this.actorTree);
       let shadowlessLights = this.getShadowlessLights(lights);
+      let visibleEmitters = this.getVisibleEmitters(emitters, camera);
+      for (let emitter of emitters) {
+        if (emitter.isCastShadows()||visibleEmitters.contains(emitter)) {
+          emitter.prepareBatch(camera);
+        }
+      }
       for (let lidx = 0; lidx<lights.size(); ++lidx) {
         let light = lights.get(lidx);
         if (light.isShadow()) {
@@ -38067,6 +40905,11 @@ class RigidBodyWorld extends World {
             for (let r of models) {
               if (r.isCastShadows()) {
                 rndr.render(r.getModel(), r.getInterpolation(), r.getPose(), r.getGlobalMat());
+              }
+            }
+            for (let emitter of emitters) {
+              if (emitter.isCastShadows()&&this.isInView(emitter.getParticlesAabb(), light.getShadowMapCamera(csidx))) {
+                rndr.render(emitter.getBatch());
               }
             }
             rndr.end();
@@ -38099,6 +40942,13 @@ class RigidBodyWorld extends World {
         }
       }
       scn.end();
+      if (!visibleEmitters.isEmpty()) {
+        let prnd = this.gDriver.startRenderer("ParticleRenderer", SceneEnvironment.create(camera, shadowlessLights, FogMode.NORMAL, fog));
+        for (let emitter of visibleEmitters) {
+          prnd.render(emitter.getBatch());
+        }
+        prnd.end();
+      }
       if (request.isDebugEnabled()) {
         let prend = this.gDriver.startRenderer("PrimitiveRenderer", BasicEnvironment.create(camera));
         DebugRendering.renderDebug(prend, request, this.collisionManager, this.actorTree, this.contacts);
@@ -38263,6 +41113,74 @@ class RigidBodyWorld extends World {
   }
 });
     return res;
+  }
+
+  getParticleEmitters(actors) {
+    let res = new ArrayList();
+    actors.forEach(ActorId.ROOT, (actor) => {
+  let cmps = actor.getComponents();
+  for (let i = 0; i<cmps.size(); ++i) {
+    let cmp = cmps.get(i);
+    if (cmp instanceof ParticleEmitterComponent) {
+      let emitter = cmp;
+      if (emitter.isVisible()&&emitter.getNumParticles()>0) {
+        res.add(emitter);
+      }
+    }
+  }
+});
+    return res;
+  }
+
+  getVisibleEmitters(emitters, camera) {
+    let view = camera.getView();
+    let res = new ArrayList();
+    let depths = new ArrayList();
+    for (let emitter of emitters) {
+      let aabb = emitter.getParticlesAabb();
+      if (!this.isInView(aabb, camera)) {
+        continue;
+      }
+      let center = aabb.min().interpolate(aabb.max(), 0.5);
+      let depth = view.m20()*center.x()+view.m21()*center.y()+view.m22()*center.z();
+      res.add(emitter);
+      depths.add(depth);
+      let idx = res.size()-1;
+      while (idx>0&&depths.get(idx-1)>depth) {
+        res.set(idx, res.get(idx-1));
+        depths.set(idx, depths.get(idx-1));
+        idx = idx-1;
+      }
+      res.set(idx, emitter);
+      depths.set(idx, depth);
+    }
+    return res;
+  }
+
+  isInView(aabb, camera) {
+    let mat = camera.getProj().mul(camera.getView());
+    let left = 0;
+    let right = 0;
+    let down = 0;
+    let up = 0;
+    let near = 0;
+    let far = 0;
+    for (let i = 0; i<8; ++i) {
+      let px = i%2==0?aabb.min().x():aabb.max().x();
+      let py = i%4<2?aabb.min().y():aabb.max().y();
+      let pz = i<4?aabb.min().z():aabb.max().z();
+      let cx = mat.m00()*px+mat.m01()*py+mat.m02()*pz+mat.m03();
+      let cy = mat.m10()*px+mat.m11()*py+mat.m12()*pz+mat.m13();
+      let cz = mat.m20()*px+mat.m21()*py+mat.m22()*pz+mat.m23();
+      let cw = mat.m30()*px+mat.m31()*py+mat.m32()*pz+mat.m33();
+      left = left+(cx<-cw?1:0);
+      right = right+(cx>cw?1:0);
+      down = down+(cy<-cw?1:0);
+      up = up+(cy>cw?1:0);
+      near = near+(cz<-cw?1:0);
+      far = far+(cz>cw?1:0);
+    }
+    return left<8&&right<8&&down<8&&up<8&&near<8&&far<8;
   }
 
   getSkyboxes(actors) {
@@ -39090,90 +42008,6 @@ class GamePad extends UiComponent {
 
 }
 classRegistry.GamePad = GamePad;
-class FreeCameraController {
-  initCamera;
-  pos;
-  rotX;
-  rotY;
-  moveSpeed;
-  rotSpeed;
-  gamePad;
-  constructor() {
-  }
-
-  getClass() {
-    return "FreeCameraController";
-  }
-
-  guardInvariants() {
-  }
-
-  getPos() {
-    return this.pos;
-  }
-
-  getTarget() {
-    let rxMat = Mat33.rotX(this.rotX);
-    let ryMat = Mat33.rotY(this.rotY);
-    return ryMat.mul(rxMat.mul(Vec3.create(0, 0, -1))).add(this.pos);
-  }
-
-  getCamera() {
-    let rxMat = Mat33.rotX(this.rotX);
-    let ryMat = Mat33.rotY(this.rotY);
-    let target = ryMat.mul(rxMat.mul(Vec3.create(0, 0, -1))).add(this.pos);
-    let up = ryMat.mul(rxMat.mul(Vec3.create(0, 1, 0)));
-    return this.initCamera.lookAt(this.pos, target, up);
-  }
-
-  move(dt) {
-    let moveDir = this.gamePad.getLeftDir();
-    let rotDir = this.gamePad.getRightDir();
-    let rxMat = Mat33.rotX(this.rotX);
-    let ryMat = Mat33.rotY(this.rotY);
-    let fwd = ryMat.mul(rxMat.mul(Vec3.create(0, 0, -1))).normalize().scale(moveDir.y()*this.moveSpeed*dt);
-    let right = ryMat.mul(rxMat.mul(Vec3.create(1, 0, 0))).normalize().scale(moveDir.x()*this.moveSpeed*dt);
-    this.pos = this.pos.add(fwd).add(right);
-    this.rotX = this.rotX+rotDir.y()*this.rotSpeed*dt;
-    if (this.rotX>FMath.PI/2) {
-      this.rotX = FMath.PI/2;
-    }
-    if (this.rotX<-FMath.PI/2) {
-      this.rotX = -FMath.PI/2;
-    }
-    this.rotY = this.rotY-rotDir.x()*this.rotSpeed*dt;
-    while (this.rotY>FMath.PI) {
-      this.rotY = this.rotY-2*FMath.PI;
-    }
-    while (this.rotY<-FMath.PI) {
-      this.rotY = this.rotY+2*FMath.PI;
-    }
-  }
-
-  setPersp(fovy, aspect, near, far) {
-    this.initCamera = this.initCamera.withPersp(fovy, aspect, near, far);
-  }
-
-  toString() {
-  }
-
-  static create(initCamera, gamePad, moveSpeed, rotSpeed) {
-    let res = new FreeCameraController();
-    res.initCamera = initCamera;
-    res.pos = initCamera.getPos();
-    let fwd = Vec3.create(-initCamera.getView().m20(), -initCamera.getView().m21(), -initCamera.getView().m22());
-    let fwdxz = Vec2.create(fwd.x(), fwd.z()).normalize();
-    res.rotX = FMath.asin(fwd.y());
-    res.rotY = fwdxz.x()>=0?-FMath.acos(-fwdxz.y()):FMath.acos(-fwdxz.y());
-    res.moveSpeed = moveSpeed;
-    res.rotSpeed = rotSpeed;
-    res.gamePad = gamePad;
-    res.guardInvariants();
-    return res;
-  }
-
-}
-classRegistry.FreeCameraController = FreeCameraController;
 class BoxMeshFactory {
   constructor() {
   }
@@ -39238,52 +42072,145 @@ class BoxMeshFactory {
 
 }
 classRegistry.BoxMeshFactory = BoxMeshFactory;
-class BasicApp10 extends TyracornScreen {
-  groundModel = null;
-  box1Model = null;
-  shadow1 = ShadowBufferId.of("shadow1");
+class FreeCameraBehavior extends Behavior {
+  moveDirInput = "moveDir";
+  rotDirInput = "rotDir";
+  moveSpeed = 3;
+  rotSpeed = 1;
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "FreeCameraBehavior";
+  }
+
+  guardInvariants() {
+  }
+
+  move(dt, inputs) {
+    let moveDir = inputs.getVec2(this.moveDirInput, Vec2.ZERO);
+    let rotDir = inputs.getVec2(this.rotDirInput, Vec2.ZERO);
+    let tc = this.actor().getComponent("TransformComponent");
+    let rot = tc.getRot();
+    if (!moveDir.equals(Vec2.ZERO)) {
+      let fwd = rot.rotate(Vec3.create(0, 0, -1)).normalize().scale(moveDir.y()*this.moveSpeed*dt);
+      let right = rot.rotate(Vec3.create(1, 0, 0)).normalize().scale(moveDir.x()*this.moveSpeed*dt);
+      tc.move(fwd.add(right));
+    }
+    if (!rotDir.equals(Vec2.ZERO)) {
+      let fwd = rot.rotate(Vec3.create(0, 0, -1)).normalize();
+      let fwdxz = Vec2.create(fwd.x(), fwd.z()).normalize();
+      let rotX = FMath.asin(fwd.y())+rotDir.y()*this.rotSpeed*dt;
+      let rotY = (fwdxz.x()>=0?-FMath.acos(-fwdxz.y()):FMath.acos(-fwdxz.y()))-rotDir.x()*this.rotSpeed*dt;
+      let rx = Quaternion.rot(1, 0, 0, rotX);
+      let ry = Quaternion.rot(0, 1, 0, rotY);
+      tc.setRot(ry.mul(rx));
+    }
+  }
+
+  static create() {
+    if (arguments.length===1&&arguments[0] instanceof ComponentKey) {
+      return FreeCameraBehavior.create_1_ComponentKey(arguments[0]);
+    }
+    else if (arguments.length===5&&arguments[0] instanceof ComponentKey&& typeof arguments[1]==="string"&& typeof arguments[2]==="string"&& typeof arguments[3]==="number"&& typeof arguments[4]==="number") {
+      return FreeCameraBehavior.create_5_ComponentKey_string_string_number_number(arguments[0], arguments[1], arguments[2], arguments[3], arguments[4]);
+    }
+    else {
+      throw new Error("ambiguous overload");
+    }
+  }
+
+  static create_1_ComponentKey(key) {
+    let res = new FreeCameraBehavior(key);
+    res.guardInvariants();
+    return res;
+  }
+
+  static create_5_ComponentKey_string_string_number_number(key, moveDirInput, rotDirInput, moveSpeed, rotSpeed) {
+    let res = new FreeCameraBehavior(key);
+    res.moveDirInput = moveDirInput;
+    res.rotDirInput = rotDirInput;
+    res.moveSpeed = moveSpeed;
+    res.rotSpeed = rotSpeed;
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.FreeCameraBehavior = FreeCameraBehavior;
+class RotationBehavior extends Behavior {
+  constructor(key) {
+    super(key);
+  }
+
+  getClass() {
+    return "RotationBehavior";
+  }
+
+  move(dt, inputs) {
+    let tx = this.actor().getComponent("TransformComponent");
+    let x = inputs.getFloat("x", 0);
+    let y = inputs.getFloat("y", 0);
+    let z = inputs.getFloat("z", 0);
+    tx.rotate(dt, Vec3.create(x, y, z));
+  }
+
+  static create(key) {
+    return new RotationBehavior(key);
+  }
+
+}
+classRegistry.RotationBehavior = RotationBehavior;
+class RigidBodyApp01 extends TyracornScreen {
   time = 0;
+  world;
   inputs = InputCache.create();
   ui;
-  camera;
+  gamePad;
+  paused = false;
   constructor() {
     super();
   }
 
   getClass() {
-    return "BasicApp10";
+    return "RigidBodyApp01";
   }
 
   move(drivers, screenManager, dt) {
     this.time = this.time+dt;
     let gDriver = drivers.getDriver("GraphicsDriver");
-    let aspect = this.inputs.getSize2(InputCacheDisplayListener.DEFAULT_KEY, Size2.create(1, 1)).aspect();
-    let fovy = aspect>=1?FMath.toRadians(60):FMath.toRadians(90);
-    this.camera.setPersp(fovy, aspect, 1.0, 50.0);
-    this.camera.move(dt);
-    this.ui.move(dt);
-    let t = Math.abs(Math.sin(this.time));
-    let dirLightColor = LightColor.create(Rgb.gray(0.5), Rgb.gray(0.5), Rgb.WHITE);
-    let dirLightDir = Vec3.create(FMath.sin(this.time/5), -1, FMath.cos(this.time/5)).normalize();
-    let dirLightPos = dirLightDir.scale(-5);
-    let dirLightShadowMap = ShadowMap.createDirCircle(dirLightPos, dirLightDir, 13, 20, this.shadow1);
-    let dirLight = Light.directional(dirLightColor, dirLightDir, dirLightShadowMap);
-    let smapRndr = gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.fromLight(dirLight, 0));
-    this.renderSceneShaow(smapRndr, t);
-    smapRndr.end();
+    if (this.paused&&this.ui.getNumLayers()==1) {
+      this.ui.pushLayer();
+      this.ui.addComponent(Panel.create().addTrait(UiComponentTrait.TRANSPARENT).setRegionFnc(UiRegionFncs.full()));
+      let menuPanel = Panel.create().setRegionFnc(UiRegionFncs.center(250, 250));
+      this.ui.addComponent(menuPanel);
+      menuPanel.addComponent(Label.create().addTrait(UiComponentTrait.H1).setAlignment(TextAlignment.CENTER_TOP).setPosFnc(UiPosFncs.centerTop(40)).setText("Pause"));
+      menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(100, 150, 30)).setText("Resume").addOnClickAction((evtSource) => {
+  this.paused = false;
+  this.ui.popLayer();
+}));
+      if (drivers.getPlatform().isExitable()) {
+        menuPanel.addComponent(Button.create().addTrait(UiComponentTrait.L).setRegionFnc(UiRegionFncs.centerTop(150, 150, 30)).setText("Exit").addOnClickAction(UiEventActions.exitApp(screenManager)));
+      }
+    }
     gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
-    let objRnderer = gDriver.startRenderer("SceneRenderer", SceneEnvironment.createLight(this.camera.getCamera(), dirLight));
-    this.renderScene(objRnderer, t);
-    objRnderer.end();
+    if (!this.paused) {
+      this.inputs.put("moveDir", this.gamePad.getLeftDir());
+      this.inputs.put("rotDir", this.gamePad.getRightDir());
+      this.world.move(dt, this.inputs);
+      this.world.render(RenderRequest.NORMAL);
+    }
     gDriver.clearBuffers(BufferId.DEPTH);
     let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    this.ui.move(dt);
     uiRenderer.render(this.ui);
     uiRenderer.end();
   }
 
   load(drivers, screenManager, properties) {
-    let assets = drivers.getDriver("AssetManager");
     let res = new ArrayList();
+    let assets = drivers.getDriver("AssetManager");
     res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
     res.add(assets.resolveAsync(Path.of("asset:packages/box-01.tap")));
     return res;
@@ -39291,44 +42218,91 @@ class BasicApp10 extends TyracornScreen {
 
   init(drivers, screenManager, properties) {
     let assets = drivers.getDriver("AssetManager");
-    let modelBox = MeshId.of("modelBox");
-    let modelBoxAnimated = MeshId.of("modelBox-animated");
-    assets.put(modelBox, BoxMeshFactory.modelBox());
-    assets.put(modelBoxAnimated, BoxMeshFactory.modelBox().plusMeshFrames(BoxMeshFactory.modelBoxDeformed1()).plusMeshFrames(BoxMeshFactory.modelBoxDeformed2()));
+    Fonts.prepareScaledFonts(assets, Dut.set(10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30));
     let boxDiffuse = TextureId.of("tex_box_01_d");
     let boxSpecular = TextureId.of("tex_box_01_s");
     assets.put(MaterialId.of("brass"), Material.BRASS);
-    assets.put(MaterialId.of("wood-box"), Material.BLACK.withShininess(50).plusTexture(TextureAttachment.diffuse(boxDiffuse)).plusTexture(TextureAttachment.specular(boxSpecular)));
-    assets.put(this.shadow1, ShadowBuffer.create(2048, 2048));
-    this.groundModel = Model.simple(modelBox, MaterialId.of("brass"));
-    this.box1Model = Model.simple(modelBoxAnimated, MaterialId.of("wood-box"));
+    assets.put(MaterialId.of("box"), Material.SILVER.plusTexture(TextureAttachment.diffuse(boxDiffuse)).plusTexture(TextureAttachment.specular(boxSpecular)));
+    assets.put(MeshId.of("modelBox"), BoxMeshFactory.modelBox());
+    let groundModel = Model.simple(MeshId.of("modelBox"), MaterialId.of("brass"));
+    let groundModelId = ModelId.of("ground");
+    assets.put(groundModelId, groundModel);
+    let boxModel = Model.simple(MeshId.of("modelBox"), MaterialId.of("box"));
+    let boxModelId = ModelId.of("box");
+    assets.put(boxModelId, boxModel);
+    this.world = RigidBodyWorld.create(drivers);
+    let box1 = Actor.create("box-1").setName("box-1").addComponent(TransformComponent.create(ComponentKey.TRANSFORM)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(boxModelId)).addComponent(RotationBehavior.create(ComponentKey.of("ROTATION")));
+    this.world.actors().add(ActorId.ROOT, box1);
+    let box11 = Actor.create("box-1-1").setName("box-1-1").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0.5, 0.5, 0.5))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.scale(0.5, 0.5, 0.5)));
+    this.world.actors().add(box1.getId(), box11);
+    let box111 = Actor.create("box-1-1-1").setName("box-1-1-1").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0.25, 0.25, 0.25))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.scale(0.25, 0.25, 0.25)));
+    this.world.actors().add(box11.getId(), box111);
+    let box12 = Actor.create("box-1-2").setName("box-1-2").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(-0.5, 0.5, 0.5))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.scale(0.5, 0.5, 0.5)));
+    this.world.actors().add(box1.getId(), box12);
+    let box13 = Actor.create("box-1-3").setName("box-1-3").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(0.5, 0.5, -0.5))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.scale(0.5, 0.5, 0.5)));
+    this.world.actors().add(box1.getId(), box13);
+    let box14 = Actor.create("box-1-4").setName("box-1-4").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(Vec3.create(-0.5, 0.5, -0.5))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(groundModelId).setTransform(Mat44.scale(0.5, 0.5, 0.5)));
+    this.world.actors().add(box1.getId(), box14);
+    let light = Actor.create("light").setName("light").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(-7, 1, -4), Vec3.create(0.7, 0, 0.4), Vec3.create(1, 0, 0))).addComponent(LightComponent.create(ComponentKey.LIGHT_1).setType(LightType.DIRECTIONAL).setShadow(true).setAmbient(Rgb.gray(0.5)).setDiffuse(Rgb.gray(0.5)).setSpecular(Rgb.WHITE));
+    this.world.actors().add(ActorId.ROOT, light);
+    let camera = Actor.create("camera").setName("camera").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).lookAt(Vec3.create(1, 2, 7), Vec3.create(0.0, 0.0, 0.0), Vec3.create(0, 1, 0))).addComponent(CameraComponent.create(ComponentKey.CAMERA).setPersp(FMath.toRadians(60), 1, 0.5, 100.0)).addComponent(FreeCameraBehavior.create(ComponentKey.of("FREE_CAMERA"), "moveDir", "rotDir", 3, 1)).addComponent(CameraFovyComponent.create(ComponentKey.CAMERA_FOVY));
+    this.world.actors().add(ActorId.ROOT, camera);
     this.ui = StretchUi.create(PlayUis.createUiSizeFnc()).setStyler(PlayUis.createDefaultStyler());
-    let gamePad = GamePad.create(drivers);
-    this.ui.addComponent(gamePad);
-    let cam = Camera.persp(FMath.toRadians(60.0), 1, 0.1, 1000.0).lookAt(Vec3.create(0.0, 1, 4), Vec3.create(0.0, 0.0, 0.0), Vec3.create(0, 1, 0));
-    this.camera = FreeCameraController.create(cam, gamePad, 3, 1);
+    this.gamePad = GamePad.create(drivers);
+    this.ui.addComponent(this.gamePad);
+    let xLabel = Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(80, 30)).setText("X-axis").setAlignment(TextAlignment.RIGHT_CENTER);
+    this.ui.addComponent(xLabel);
+    let xVal = Label.create().addTrait(UiComponentTrait.L).setPosFnc(UiPosFncs.leftTop(140, 30)).setText("0.0").setAlignment(TextAlignment.CENTER);
+    this.ui.addComponent(xVal);
+    let xMinusBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.leftTop(90, 15, 30, 30)).setText("-").addOnClickAction(this.inputChangeAction(this.inputs, "x", -0.1, xVal));
+    this.ui.addComponent(xMinusBtn);
+    let xPlusBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.leftTop(160, 15, 30, 30)).setText("+").addOnClickAction(this.inputChangeAction(this.inputs, "x", 0.1, xVal));
+    this.ui.addComponent(xPlusBtn);
+    let yLabel = Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(80, 70)).setText("Y-axis").setAlignment(TextAlignment.RIGHT_CENTER);
+    this.ui.addComponent(yLabel);
+    let yVal = Label.create().setPosFnc(UiPosFncs.leftTop(140, 70)).setText("0.0").setAlignment(TextAlignment.CENTER);
+    this.ui.addComponent(yVal);
+    let yMinusBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.leftTop(90, 55, 30, 30)).setText("-").addOnClickAction(this.inputChangeAction(this.inputs, "y", -0.1, yVal));
+    this.ui.addComponent(yMinusBtn);
+    let yPlusBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.leftTop(160, 55, 30, 30)).setText("+").addOnClickAction(this.inputChangeAction(this.inputs, "y", 0.1, yVal));
+    this.ui.addComponent(yPlusBtn);
+    let zLabel = Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(80, 110)).setText("Z-axis").setAlignment(TextAlignment.RIGHT_CENTER);
+    this.ui.addComponent(zLabel);
+    let zVal = Label.create().setPosFnc(UiPosFncs.leftTop(140, 110)).setText("0.0").setAlignment(TextAlignment.CENTER);
+    this.ui.addComponent(zVal);
+    let zMinusBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.leftTop(90, 95, 30, 30)).setText("-").addOnClickAction(this.inputChangeAction(this.inputs, "z", -0.1, zVal));
+    this.ui.addComponent(zMinusBtn);
+    let zPlusBtn = Button.create().addTrait(UiComponentTrait.XS).setRegionFnc(UiRegionFncs.leftTop(160, 95, 30, 30)).setText("+").addOnClickAction(this.inputChangeAction(this.inputs, "z", 0.1, zVal));
+    this.ui.addComponent(zPlusBtn);
+    this.ui.addComponent(PlayUis.createPauseButton((evt) => {
+  this.paused = true;
+}));
     this.ui.subscribe(drivers);
     let dlist = InputCacheDisplayListener.create(this.inputs);
     screenManager.addLeaveAction(UiActions.removeDisplayListener(drivers, dlist));
     drivers.getDriver("DisplayDriver").addDisplayistener(dlist);
   }
 
+  pause(drivers) {
+    this.paused = true;
+  }
+
   leave(drivers) {
     this.ui.unsubscribe(drivers);
+    this.world.destroy(drivers);
   }
 
-  renderScene(renderer, t) {
-    renderer.render(this.groundModel, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, -1, 0).mul(Mat44.scale(20, 1, 20)));
-    renderer.render(this.box1Model, Interpolation.create(0, 1, t), ArmaturePose.EMPTY, Mat44.trans(0, 0, 0));
-  }
-
-  renderSceneShaow(renderer, t) {
-    renderer.render(this.groundModel, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, -1, 0).mul(Mat44.scale(20, 1, 20)));
-    renderer.render(this.box1Model, Interpolation.create(0, 1, t), ArmaturePose.EMPTY, Mat44.trans(0, 0, 0));
+  inputChangeAction(inputs, key, d, label) {
+    return (evtSource) => {
+      let x = inputs.getFloat(key, 0);
+      x = x+d;
+      inputs.put(key, x);
+      label.setText(Formats.floatToFixedDecimals(x, 1));
+    };
   }
 
 }
-classRegistry.BasicApp10 = BasicApp10;
+classRegistry.RigidBodyApp01 = RigidBodyApp01;
 
 
 // -------------------------------------
@@ -39713,7 +42687,7 @@ async function main() {
     drivers = new DriverProvider();
     resizeCanvas();
     drivers.getDriver("GraphicsDriver").init();
-    tyracornApp = TyracornScreenApp.create(BasicLoadingScreen.simpleTap("asset:packages/images.tap", "loading"), new BasicApp10());
+    tyracornApp = TyracornScreenApp.create(BasicLoadingScreen.simpleTap("asset:packages/images.tap", "loading"), new RigidBodyApp01());
 
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('mousemove', handleMouseMove);
