@@ -42144,11 +42144,19 @@ class BasicApp22 extends TyracornScreen {
   static RAIN_SIZE = 3;
   static RAIN_POS = Vec3.create(2, 0, 0);
   static BAG_POS = Vec3.create(6, 0, 0);
+  static DROP_POS = Vec3.create(-0.6, 0, 3);
+  static DROP_BOX_SIZE = 0.8;
+  static DROP_HEIGHT = 3;
+  static DROP_REST_TIME = 1.8;
   world;
   inputs = InputCache.create();
   emitters = new ArrayList();
   bloodEmitter;
   nextHit = 0.5;
+  dropBox;
+  dustEmitter;
+  dropLanded = false;
+  nextDrop = 0;
   shadows = true;
   ui;
   gamePad;
@@ -42173,6 +42181,7 @@ class BasicApp22 extends TyracornScreen {
         this.hitBag();
       }
       this.world.move(dt, this.inputs);
+      this.moveDropBox(dt);
     }
     this.world.render(RenderRequest.NORMAL);
     let count = 0;
@@ -42197,6 +42206,7 @@ class BasicApp22 extends TyracornScreen {
     Fonts.prepareScaledFonts(assets, Dut.set(10, 12, 14, 16, 18, 20, 22, 24, 26, 30));
     assets.put(TextureId.of("puff"), this.createPuffTexture(64));
     assets.put(MeshId.of("box"), BoxMeshFactory.modelBox());
+    assets.put(PhysicalMaterialId.of("no-bounce"), PhysicalMaterial.simple(0, 0.8));
     assets.put(MaterialId.of("ground"), Material.fromColors(Rgb.create(0.03, 0.035, 0.045), Rgb.create(0.09, 0.1, 0.12), Rgb.gray(0.02), 8));
     assets.put(MaterialId.of("wood"), Material.fromColors(Rgb.create(0.06, 0.03, 0.01), Rgb.create(0.2, 0.1, 0.04), Rgb.BLACK, 1));
     assets.put(MaterialId.of("metal"), Material.SILVER);
@@ -42214,6 +42224,7 @@ class BasicApp22 extends TyracornScreen {
     this.createSmoke(Vec3.create(-2.2, 0, 0));
     this.createRain();
     this.createBlood();
+    this.createLandingDust();
     this.ui = StretchUi.create(PlayUis.createUiSizeFnc()).setStyler(PlayUis.createDefaultStyler());
     this.gamePad = GamePad.create(drivers);
     this.ui.addComponent(this.gamePad);
@@ -42305,8 +42316,35 @@ class BasicApp22 extends TyracornScreen {
     this.nextHit = BasicApp22.HIT_INTERVAL;
   }
 
+  createLandingDust() {
+    let s = BasicApp22.DROP_BOX_SIZE;
+    this.dropBox = Actor.create("drop-box").setName("drop-box").addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(BasicApp22.DROP_POS.add(0, BasicApp22.DROP_HEIGHT, 0))).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(ModelId.of("wood")).setTransform(Mat44.scale(s, s, s))).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.OBJECT).setShape(ColliderShape.BOX).setSize(Vec3.create(s, s, s)).setMaterialId(PhysicalMaterialId.of("no-bounce"))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setMass(20).setKinematic(false));
+    this.world.actors().add(ActorId.ROOT, this.dropBox);
+    this.dustEmitter = ParticleEmitterComponent.create(ComponentKey.PARTICLE_EMITTER_1).setMaxParticles(300).setEmitting(false).setShape(ParticleEmitterShape.CONE).setShapeShell(true).setShapeRadius(s*0.55).setShapeAngle(FMath.toRadians(82)).setLifetime(0.7, 1.6).setSpeed(1.5, 4.5).setSize(0.35, 0.7).setRotation(0, FMath.PI*2).setRotationSpeed(-1, 1).setGravity(Vec3.create(0, 0.3, 0)).setDrag(4).setTurbulence(0.6, 2).setTextureSheet(TextureId.of("puff"), 2, 2, 0).setColor(Rgba.create(0.3, 0.24, 0.17, 0.8), Rgba.create(0.5, 0.42, 0.32, 1)).setLit(true).setCastShadows(true).setShadowOpacity(0.4).setSizeOverLifetime(ParticleCurve.create(0.3).withKey(0.3, 0.8).withKey(1, 1.3)).setColorOverLifetime(ParticleGradient.create(Rgba.create(1, 1, 1, 0.5)).withKey(0.3, Rgba.create(1, 1, 1, 0.35)).withKey(1, Rgba.create(1, 1, 1, 0)));
+    this.world.actors().add(ActorId.ROOT, Actor.create("dust").setName("dust").addComponent(TransformComponent.create(ComponentKey.TRANSFORM)).addComponent(this.dustEmitter));
+    this.emitters.add(this.dustEmitter);
+  }
+
+  moveDropBox(dt) {
+    let tc = this.dropBox.getComponent("TransformComponent");
+    if (this.dropLanded) {
+      this.nextDrop = this.nextDrop-dt;
+      if (this.nextDrop<=0) {
+        this.dropLanded = false;
+        tc.setPos(BasicApp22.DROP_POS.add(0, BasicApp22.DROP_HEIGHT, 0));
+        tc.setRot(Quaternion.rotY(Randoms.nextFloat(0, FMath.PI)));
+        this.dropBox.getComponent("RigidBodyComponent").setVelocity(Vec3.ZERO).setAngularVelocity(Vec3.ZERO);
+      }
+    }
+    else if (tc.getPos().y()<BasicApp22.DROP_BOX_SIZE/2+0.03) {
+      this.dropLanded = true;
+      this.nextDrop = BasicApp22.DROP_REST_TIME;
+      this.dustEmitter.emitAt(90, tc.getPos().withY(0.12), Vec3.UP);
+    }
+  }
+
   createBox(id, modelId, pos, size) {
-    return Actor.create(id).setName(id).addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(pos)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(ModelId.of(modelId)).setTransform(Mat44.scale(size.x(), size.y(), size.z()))).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(size));
+    return Actor.create(id).setName(id).addComponent(TransformComponent.create(ComponentKey.TRANSFORM).move(pos)).addComponent(ModelComponent.create(ComponentKey.MODEL_1).setModelId(ModelId.of(modelId)).setTransform(Mat44.scale(size.x(), size.y(), size.z()))).addComponent(ColliderComponent.create(ComponentKey.COLLIDER_1).setLayer(CollisionLayer.WORLD).setShape(ColliderShape.BOX).setSize(size).setMaterialId(PhysicalMaterialId.of("no-bounce"))).addComponent(RigidBodyComponent.create(ComponentKey.RIGID_BODY).setKinematic(true));
   }
 
   createPuffTexture(size) {
