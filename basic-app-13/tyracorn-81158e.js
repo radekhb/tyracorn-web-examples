@@ -7,8 +7,8 @@ let tyracornApp;
 let drivers;
 let appLoadingFutures;  // List<Future<?>>
 let time = 0.0;
-const basePath = "/tyracorn-web-examples/pwa-test-app";
-const assetsDirName = "/assets-aa0f48";
+const basePath = "/tyracorn-web-examples/basic-app-13";
+const assetsDirName = "/assets-4c40cb";
 const localStoragePrefix = "app.";
 let mouseDown = false;
 let mouseLastDragX = 0;
@@ -24826,6 +24826,14 @@ class ParticleCurve {
     return this.max;
   }
 
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
   toString() {
   }
 
@@ -24893,6 +24901,15 @@ class ParticleColorCurve {
     for (let i = 0; i<4; ++i) {
       buf[i] = this.values[o1+i]+(this.values[o2+i]-this.values[o1+i])*f;
     }
+    return buf;
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
   }
 
   toString() {
@@ -24918,61 +24935,6 @@ class ParticleColorCurve {
 
 }
 classRegistry.ParticleColorCurve = ParticleColorCurve;
-class ParticleBurst {
-  time;
-  minCount;
-  maxCount;
-  repeats;
-  interval;
-  constructor() {
-  }
-
-  getClass() {
-    return "ParticleBurst";
-  }
-
-  guardInvariants() {
-  }
-
-  getMinCount() {
-    return this.minCount;
-  }
-
-  getMaxCount() {
-    return this.maxCount;
-  }
-
-  getNumFires(start, end) {
-    let res = 0;
-    for (let i = 0; i<this.repeats; ++i) {
-      let ft = this.time+i*this.interval;
-      if (ft>=start&&ft<end) {
-        res = res+1;
-      }
-    }
-    return res;
-  }
-
-  toString() {
-  }
-
-  static create(time, count) {
-    return ParticleBurst.createRepeated(time, count, count, 1, 0);
-  }
-
-  static createRepeated(time, minCount, maxCount, repeats, interval) {
-    let res = new ParticleBurst();
-    res.time = time;
-    res.minCount = minCount;
-    res.maxCount = maxCount;
-    res.repeats = repeats;
-    res.interval = interval;
-    res.guardInvariants();
-    return res;
-  }
-
-}
-classRegistry.ParticleBurst = ParticleBurst;
 class ParticlePool {
   static POS = 0;
   static VEL = 3;
@@ -34154,7 +34116,6 @@ class ParticleEmitterComponent extends Behavior {
   static SORT_BUCKETS = 256;
   emitting = true;
   rate = 0;
-  bursts = new ArrayList();
   duration = 1;
   looping = true;
   startDelay = 0;
@@ -34189,7 +34150,6 @@ class ParticleEmitterComponent extends Behavior {
   turbulenceFrequency = 1;
   sizeOverLifetime = ParticleCurve.ONE;
   colorOverLifetime = ParticleColorCurve.WHITE;
-  controller = null;
   collisionMode = ParticleCollisionMode.NONE;
   collisionProfile = CollisionVolumeDetectionProfile.create().withLayer(CollisionLayer.PARTICLE);
   collisionRadius = 0.02;
@@ -34329,12 +34289,6 @@ class ParticleEmitterComponent extends Behavior {
   setRate(rate) {
     Guard.notNegative(rate, "rate cannot be negative");
     this.rate = rate;
-    return this;
-  }
-
-  addBurst(burst) {
-    Guard.notNull(burst, "burst cannot be null");
-    this.bursts.add(burst);
     return this;
   }
 
@@ -34505,11 +34459,6 @@ class ParticleEmitterComponent extends Behavior {
   setColorOverLifetime(colorOverLifetime) {
     Guard.notNull(colorOverLifetime, "colorOverLifetime cannot be null");
     this.colorOverLifetime = colorOverLifetime;
-    return this;
-  }
-
-  setController(controller) {
-    this.controller = controller;
     return this;
   }
 
@@ -34698,13 +34647,6 @@ class ParticleEmitterComponent extends Behavior {
       let slice = cycleEnd?toEnd:remaining;
       let sliceEnd = cycleEnd?this.duration:this.cycleTime+slice;
       numByRate = numByRate+slice*this.rate;
-      for (let i = 0; i<this.bursts.size(); ++i) {
-        let burst = this.bursts.get(i);
-        let fires = burst.getNumFires(this.cycleTime, sliceEnd);
-        for (let j = 0; j<fires; ++j) {
-          num = num+this.random.nextInt(burst.getMinCount(), burst.getMaxCount()+1);
-        }
-      }
       remaining = remaining-slice;
       this.cycleTime = sliceEnd;
       if (cycleEnd) {
@@ -34845,9 +34787,6 @@ class ParticleEmitterComponent extends Behavior {
     data[o+ParticlePool.COLOR+1] = this.color1.g()+(this.color2.g()-this.color1.g())*ck;
     data[o+ParticlePool.COLOR+2] = this.color1.b()+(this.color2.b()-this.color1.b())*ck;
     data[o+ParticlePool.COLOR+3] = this.color1.a()+(this.color2.a()-this.color1.a())*ck;
-    if (this.controller!=null) {
-      this.controller.onSpawn(this.particleView.pointTo(idx));
-    }
     if (this.pool.getNumParticles()==1) {
       this.resetBounds();
     }
@@ -34944,9 +34883,6 @@ class ParticleEmitterComponent extends Behavior {
         data[o+ParticlePool.VEL+1] = vy;
         data[o+ParticlePool.VEL+2] = vz;
         data[o+ParticlePool.ROT] = data[o+ParticlePool.ROT]+data[o+ParticlePool.ROT_SPEED]*dt;
-      }
-      if (this.controller!=null) {
-        this.controller.onMove(this.particleView.pointTo(i), dt);
       }
     }
   }
@@ -35083,9 +35019,6 @@ class ParticleEmitterComponent extends Behavior {
     }
     else {
       throw new Error("unsupported collision mode: "+this.collisionMode);
-    }
-    if (this.controller!=null) {
-      this.controller.onCollision(this.particleView.pointTo(idx), nx, ny, nz);
     }
     return alive;
   }
@@ -41844,24 +41777,117 @@ classRegistry.Scene = Scene;
 // Transslates app specific code
 // -------------------------------------
 
-class PwaTestApp extends TyracornScreen {
-  ui;
-  storedValuesKey = LocalDataKey.of("values");
-  storedValues;
+class CustomLabel extends UiComponent {
+  container;
+  text;
+  posFnc;
+  font;
+  alignment;
+  containerSize;
+  pos;
   constructor() {
     super();
   }
 
   getClass() {
-    return "PwaTestApp";
+    return "CustomLabel";
+  }
+
+  guardInvariants() {
+  }
+
+  init(container) {
+    this.container = container;
+  }
+
+  move(dt) {
+  }
+
+  draw(painter) {
+    let color = null;
+    painter.drawText(this.text, this.pos, this.alignment, this.font, color);
+  }
+
+  onContainerResize(size) {
+    this.containerSize = size;
+    this.pos = Functions.apply(this.posFnc, size);
+  }
+
+  getText() {
+    return this.text;
+  }
+
+  setText(text) {
+    Guard.notNull(text, "text cannot be null");
+    this.text = text;
+    return this;
+  }
+
+  getPosFnc() {
+    return this.posFnc;
+  }
+
+  setPosFnc(posFnc) {
+    Guard.notNull(posFnc, "posFnc cannot be null");
+    this.posFnc = posFnc;
+    this.onContainerResize(this.containerSize);
+    return this;
+  }
+
+  getFont() {
+    return this.font;
+  }
+
+  setFont(font) {
+    Guard.notNull(font, "font cannot be null");
+    this.font = font;
+    return this;
+  }
+
+  getAlignment() {
+    return this.alignment;
+  }
+
+  setAlignment(alignment) {
+    Guard.notNull(alignment, "alignment cannot be null");
+    this.alignment = alignment;
+    return this;
+  }
+
+  toString() {
+  }
+
+  static create() {
+    let res = new CustomLabel();
+    res.text = "";
+    res.alignment = TextAlignment.CENTER;
+    res.posFnc = UiPosFncs.center();
+    res.font = FontId.DEFAULT;
+    res.containerSize = Size2.create(1, 1);
+    res.pos = Functions.apply(res.posFnc, res.containerSize);
+    res.guardInvariants();
+    return res;
+  }
+
+}
+classRegistry.CustomLabel = CustomLabel;
+class BasicApp13 extends TyracornScreen {
+  time = 0;
+  ui;
+  constructor() {
+    super();
+  }
+
+  getClass() {
+    return "BasicApp13";
   }
 
   move(drivers, screenManager, dt) {
+    this.time = this.time+dt;
     let gDriver = drivers.getDriver("GraphicsDriver");
     gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
-    this.ui.move(dt);
-    gDriver.clearBuffers(BufferId.DEPTH);
     let uiRenderer = gDriver.startRenderer("UiRenderer", UiEnvironment.DEFAULT);
+    this.ui.move(dt);
     uiRenderer.render(this.ui);
     uiRenderer.end();
   }
@@ -41870,41 +41896,66 @@ class PwaTestApp extends TyracornScreen {
     let res = new ArrayList();
     let assets = drivers.getDriver("AssetManager");
     res.add(assets.resolveAsync(Path.of("asset:packages/ui")));
+    res.add(assets.resolveAsync(Path.of("asset:packages/fonts-extra")));
     return res;
   }
 
   init(drivers, screenManager, properties) {
-    let platform = drivers.getPlatform();
+    this.ui = StretchUi.create(UiSizeFncs.landscapePortrait(UiSizeFncs.constantHeight(500), UiSizeFncs.constantWidth(300)));
     let assets = drivers.getDriver("AssetManager");
-    let lds = drivers.getDriver("LocalDataStorage");
-    Fonts.prepareScaledFonts(assets, Dut.set(10, 12, 14, 16, 18, 20, 22, 24, 26, 28));
-    this.ui = StretchUi.create(UiSizeFncs.scale(0.7));
-    let ldsString = lds.exists(this.storedValuesKey)?lds.loadString(this.storedValuesKey):"{\"listSelect1\":\"item0\"}";
-    this.storedValues = JsonObjects.parse(ldsString);
-    this.ui.addComponent(Label.create().addTrait(UiComponentTrait.H1).setPosFnc(UiPosFncs.leftTop(10, 10)).setText("Select 1").setAlignment(TextAlignment.LEFT_TOP));
-    let listSelect1Items = Dut.list(ListSelectItem.create("item0", "Item 1"), ListSelectItem.create("item1", "Item 2"), ListSelectItem.create("item2", "Item 3"), ListSelectItem.create("item3", "Item 4"), ListSelectItem.create("item4", "Item 5"), ListSelectItem.create("item5", "Item 6"), ListSelectItem.create("item6", "Item 7"), ListSelectItem.create("item7", "Item 8"), ListSelectItem.create("item8", "Item 9"), ListSelectItem.create("item9", "Item 10"), ListSelectItem.create("item10", "Item 11"), ListSelectItem.create("item11", "Item 12"), ListSelectItem.create("item12", "Item 13"), ListSelectItem.create("item13", "Item 14"), ListSelectItem.create("item14", "Item 15"), ListSelectItem.create("item15", "Item 16"), ListSelectItem.create("item16", "Item 17"), ListSelectItem.create("item17", "Item 18"), ListSelectItem.create("item18", "Item 19"), ListSelectItem.create("item19", "Item 20"), ListSelectItem.create("item20", "Item 21"), ListSelectItem.create("item21", "Item 22"), ListSelectItem.create("item22", "Item 23"), ListSelectItem.create("item23", "Item 24"), ListSelectItem.create("item24", "Item 25"), ListSelectItem.create("item25", "Item 26"), ListSelectItem.create("item26", "Item 27"), ListSelectItem.create("item27", "Item 28"), ListSelectItem.create("item28", "Item 29"), ListSelectItem.create("item29", "Item 30"));
-    let listSelect1Value = this.storedValues.getString("listSelect1");
-    let listSelect1SelectedIdx = 0;
-    for (let i = 0; i<listSelect1Items.size(); ++i) {
-      if (listSelect1Items.get(i).getValue().equals(listSelect1Value)) {
-        listSelect1SelectedIdx = i;
-        break;
+    let sizes = Dut.immutableList(12, 14, 16, 20, 24, 32, 48, 64, 72, 80);
+    Fonts.prepareScaledFonts(assets, Dut.copySet(sizes));
+    const fontIdBasess = Dut.immutableList("rubik-regular-", "rubik-bold-", "nobile-regular-", "kenny-blocks-", "kenny-future-", "kenny-future-square-", "kenny-bold-", "kenny-space-", "kenny-mini-", "kenny-thick-");
+    const label = CustomLabel.create().setText("Tyracorn").setFont(FontId.of("rubik-regular-32")).setPosFnc(UiPosFncs.center()).setAlignment(TextAlignment.CENTER);
+    const fontLabel = Label.create().setText("rubik-regular-32").setPosFnc(UiPosFncs.center(0, 160)).setAlignment(TextAlignment.CENTER_TOP);
+    let fontAct = (evtSource) => {
+      let oldFontId = label.getFont().id();
+      let oldSize = this.getFontSize(oldFontId);
+      let oldFontIdBase = this.getFontBase(oldFontId)+"-";
+      let newIdx = fontIdBasess.indexOf(oldFontIdBase)+1;
+      if (newIdx>=fontIdBasess.size()) {
+        newIdx = 0;
       }
+      label.setFont(FontId.of(fontIdBasess.get(newIdx)+oldSize));
+      fontLabel.setText(fontIdBasess.get(newIdx)+oldSize);
+    };
+    const alignemnts = Dut.immutableList(TextAlignment.LEFT_TOP, TextAlignment.CENTER_TOP, TextAlignment.RIGHT_TOP, TextAlignment.LEFT_CENTER, TextAlignment.CENTER, TextAlignment.RIGHT_CENTER, TextAlignment.LEFT_BASE, TextAlignment.CENTER_BASE, TextAlignment.RIGHT_BASE, TextAlignment.LEFT_BOTTOM, TextAlignment.CENTER_BOTTOM, TextAlignment.RIGHT_BOTTOM);
+    let alignAct = (evtSource) => {
+      let idx = alignemnts.indexOf(label.getAlignment())+1;
+      if (idx>=alignemnts.size()) {
+        idx = 0;
+      }
+      label.setAlignment(alignemnts.get(idx));
+    };
+    const texts = Dut.immutableList("Tyracorn", "Hello World!!!", "I love you");
+    let textAct = (evtSource) => {
+      let idx = texts.indexOf(label.getText())+1;
+      if (idx>=texts.size()) {
+        idx = 0;
+      }
+      label.setText(texts.get(idx));
+    };
+    let sizeAct = (evtSource) => {
+      let oldFontId = label.getFont().id();
+      let oldSize = this.getFontSize(oldFontId);
+      let oldFontIdBase = this.getFontBase(oldFontId)+"-";
+      let newIdx = sizes.indexOf(oldSize)+1;
+      if (newIdx>=sizes.size()) {
+        newIdx = 0;
+      }
+      label.setFont(FontId.of(oldFontIdBase+sizes.get(newIdx)));
+      fontLabel.setText(oldFontIdBase+sizes.get(newIdx));
+    };
+    this.ui.addComponent(Panel.create().setRegionFnc(UiRegionFncs.center(5, 5)));
+    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(-130, 80, 120, 30)).setText("Font").addOnClickAction(fontAct));
+    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(10, 80, 120, 30)).setText("Alignment").addOnClickAction(alignAct));
+    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(-130, 120, 120, 30)).setText("Text").addOnClickAction(textAct));
+    this.ui.addComponent(Button.create().setRegionFnc(UiRegionFncs.center(10, 120, 120, 30)).setText("Size").addOnClickAction(sizeAct));
+    this.ui.addComponent(label);
+    this.ui.addComponent(fontLabel);
+    if (drivers.getPlatform().isExitable()) {
+      this.ui.addComponent(PlayUis.createExitButton(UiEventActions.exitApp(screenManager)));
     }
-    this.ui.addComponent(ListSelect.create().setRegionFnc(UiRegionFncs.leftTop(10, 50, 200, 150)).addItems(listSelect1Items).setSelectedAt(listSelect1SelectedIdx, true).addOnSelectAction((src) => {
-  let ls = src;
-  let indexes = ls.getSelectedIndexes();
-  if (indexes.isEmpty()) {
-    return ;
-  }
-  let idx = indexes.get(0);
-  let item = ls.getItems().get(idx);
-  this.storedValues = this.storedValues.withString("listSelect1", item.getValue());
-  let storedStr = JsonObjects.toJson(this.storedValues);
-  lds.saveString(this.storedValuesKey, storedStr);
-  platform.logInfo("Updated listSelect1 value to "+item.getValue()+" at index "+idx);
-}));
-    this.ui.addComponent(Label.create().setText("Test Version 9").setPosFnc(UiPosFncs.rightBottom(10, 10)).setAlignment(TextAlignment.RIGHT_BOTTOM));
     this.ui.subscribe(drivers);
   }
 
@@ -41912,8 +41963,23 @@ class PwaTestApp extends TyracornScreen {
     this.ui.unsubscribe(drivers);
   }
 
+  getFontBase(fontName) {
+    let parts = fontName.split("-");
+    let res = parts[0];
+    for (let i = 1; i<parts.length-1; ++i) {
+      res = res+"-"+parts[i];
+    }
+    return res;
+  }
+
+  getFontSize(fontName) {
+    let parts = fontName.split("-");
+    let resStr = parts[parts.length-1];
+    return Integer.parseInt(resStr);
+  }
+
 }
-classRegistry.PwaTestApp = PwaTestApp;
+classRegistry.BasicApp13 = BasicApp13;
 
 
 // -------------------------------------
@@ -42298,7 +42364,7 @@ async function main() {
     drivers = new DriverProvider();
     resizeCanvas();
     drivers.getDriver("GraphicsDriver").init();
-    tyracornApp = TyracornScreenApp.create(BasicLoadingScreen.simpleTap("asset:packages/images.tap", "loading"), new PwaTestApp());
+    tyracornApp = TyracornScreenApp.create(BasicLoadingScreen.simpleTap("asset:packages/images.tap", "loading"), new BasicApp13());
 
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('mousemove', handleMouseMove);

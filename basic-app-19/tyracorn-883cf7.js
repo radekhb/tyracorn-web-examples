@@ -24826,6 +24826,14 @@ class ParticleCurve {
     return this.max;
   }
 
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
   toString() {
   }
 
@@ -24893,6 +24901,15 @@ class ParticleColorCurve {
     for (let i = 0; i<4; ++i) {
       buf[i] = this.values[o1+i]+(this.values[o2+i]-this.values[o1+i])*f;
     }
+    return buf;
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
   }
 
   toString() {
@@ -24918,61 +24935,6 @@ class ParticleColorCurve {
 
 }
 classRegistry.ParticleColorCurve = ParticleColorCurve;
-class ParticleBurst {
-  time;
-  minCount;
-  maxCount;
-  repeats;
-  interval;
-  constructor() {
-  }
-
-  getClass() {
-    return "ParticleBurst";
-  }
-
-  guardInvariants() {
-  }
-
-  getMinCount() {
-    return this.minCount;
-  }
-
-  getMaxCount() {
-    return this.maxCount;
-  }
-
-  getNumFires(start, end) {
-    let res = 0;
-    for (let i = 0; i<this.repeats; ++i) {
-      let ft = this.time+i*this.interval;
-      if (ft>=start&&ft<end) {
-        res = res+1;
-      }
-    }
-    return res;
-  }
-
-  toString() {
-  }
-
-  static create(time, count) {
-    return ParticleBurst.createRepeated(time, count, count, 1, 0);
-  }
-
-  static createRepeated(time, minCount, maxCount, repeats, interval) {
-    let res = new ParticleBurst();
-    res.time = time;
-    res.minCount = minCount;
-    res.maxCount = maxCount;
-    res.repeats = repeats;
-    res.interval = interval;
-    res.guardInvariants();
-    return res;
-  }
-
-}
-classRegistry.ParticleBurst = ParticleBurst;
 class ParticlePool {
   static POS = 0;
   static VEL = 3;
@@ -34154,7 +34116,6 @@ class ParticleEmitterComponent extends Behavior {
   static SORT_BUCKETS = 256;
   emitting = true;
   rate = 0;
-  bursts = new ArrayList();
   duration = 1;
   looping = true;
   startDelay = 0;
@@ -34189,7 +34150,6 @@ class ParticleEmitterComponent extends Behavior {
   turbulenceFrequency = 1;
   sizeOverLifetime = ParticleCurve.ONE;
   colorOverLifetime = ParticleColorCurve.WHITE;
-  controller = null;
   collisionMode = ParticleCollisionMode.NONE;
   collisionProfile = CollisionVolumeDetectionProfile.create().withLayer(CollisionLayer.PARTICLE);
   collisionRadius = 0.02;
@@ -34329,12 +34289,6 @@ class ParticleEmitterComponent extends Behavior {
   setRate(rate) {
     Guard.notNegative(rate, "rate cannot be negative");
     this.rate = rate;
-    return this;
-  }
-
-  addBurst(burst) {
-    Guard.notNull(burst, "burst cannot be null");
-    this.bursts.add(burst);
     return this;
   }
 
@@ -34505,11 +34459,6 @@ class ParticleEmitterComponent extends Behavior {
   setColorOverLifetime(colorOverLifetime) {
     Guard.notNull(colorOverLifetime, "colorOverLifetime cannot be null");
     this.colorOverLifetime = colorOverLifetime;
-    return this;
-  }
-
-  setController(controller) {
-    this.controller = controller;
     return this;
   }
 
@@ -34698,13 +34647,6 @@ class ParticleEmitterComponent extends Behavior {
       let slice = cycleEnd?toEnd:remaining;
       let sliceEnd = cycleEnd?this.duration:this.cycleTime+slice;
       numByRate = numByRate+slice*this.rate;
-      for (let i = 0; i<this.bursts.size(); ++i) {
-        let burst = this.bursts.get(i);
-        let fires = burst.getNumFires(this.cycleTime, sliceEnd);
-        for (let j = 0; j<fires; ++j) {
-          num = num+this.random.nextInt(burst.getMinCount(), burst.getMaxCount()+1);
-        }
-      }
       remaining = remaining-slice;
       this.cycleTime = sliceEnd;
       if (cycleEnd) {
@@ -34845,9 +34787,6 @@ class ParticleEmitterComponent extends Behavior {
     data[o+ParticlePool.COLOR+1] = this.color1.g()+(this.color2.g()-this.color1.g())*ck;
     data[o+ParticlePool.COLOR+2] = this.color1.b()+(this.color2.b()-this.color1.b())*ck;
     data[o+ParticlePool.COLOR+3] = this.color1.a()+(this.color2.a()-this.color1.a())*ck;
-    if (this.controller!=null) {
-      this.controller.onSpawn(this.particleView.pointTo(idx));
-    }
     if (this.pool.getNumParticles()==1) {
       this.resetBounds();
     }
@@ -34944,9 +34883,6 @@ class ParticleEmitterComponent extends Behavior {
         data[o+ParticlePool.VEL+1] = vy;
         data[o+ParticlePool.VEL+2] = vz;
         data[o+ParticlePool.ROT] = data[o+ParticlePool.ROT]+data[o+ParticlePool.ROT_SPEED]*dt;
-      }
-      if (this.controller!=null) {
-        this.controller.onMove(this.particleView.pointTo(i), dt);
       }
     }
   }
@@ -35083,9 +35019,6 @@ class ParticleEmitterComponent extends Behavior {
     }
     else {
       throw new Error("unsupported collision mode: "+this.collisionMode);
-    }
-    if (this.controller!=null) {
-      this.controller.onCollision(this.particleView.pointTo(idx), nx, ny, nz);
     }
     return alive;
   }

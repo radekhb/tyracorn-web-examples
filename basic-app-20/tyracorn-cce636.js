@@ -7,7 +7,7 @@ let tyracornApp;
 let drivers;
 let appLoadingFutures;  // List<Future<?>>
 let time = 0.0;
-const basePath = "/tyracorn-web-examples/basic-app-03";
+const basePath = "/tyracorn-web-examples/basic-app-20";
 const assetsDirName = "/null";
 const localStoragePrefix = "app.";
 let mouseDown = false;
@@ -24826,6 +24826,14 @@ class ParticleCurve {
     return this.max;
   }
 
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
+  }
+
   toString() {
   }
 
@@ -24893,6 +24901,15 @@ class ParticleColorCurve {
     for (let i = 0; i<4; ++i) {
       buf[i] = this.values[o1+i]+(this.values[o2+i]-this.values[o1+i])*f;
     }
+    return buf;
+  }
+
+  hashCode() {
+    return Reflections.hashCode(this);
+  }
+
+  equals(obj) {
+    return Reflections.equals(this, obj);
   }
 
   toString() {
@@ -24918,61 +24935,6 @@ class ParticleColorCurve {
 
 }
 classRegistry.ParticleColorCurve = ParticleColorCurve;
-class ParticleBurst {
-  time;
-  minCount;
-  maxCount;
-  repeats;
-  interval;
-  constructor() {
-  }
-
-  getClass() {
-    return "ParticleBurst";
-  }
-
-  guardInvariants() {
-  }
-
-  getMinCount() {
-    return this.minCount;
-  }
-
-  getMaxCount() {
-    return this.maxCount;
-  }
-
-  getNumFires(start, end) {
-    let res = 0;
-    for (let i = 0; i<this.repeats; ++i) {
-      let ft = this.time+i*this.interval;
-      if (ft>=start&&ft<end) {
-        res = res+1;
-      }
-    }
-    return res;
-  }
-
-  toString() {
-  }
-
-  static create(time, count) {
-    return ParticleBurst.createRepeated(time, count, count, 1, 0);
-  }
-
-  static createRepeated(time, minCount, maxCount, repeats, interval) {
-    let res = new ParticleBurst();
-    res.time = time;
-    res.minCount = minCount;
-    res.maxCount = maxCount;
-    res.repeats = repeats;
-    res.interval = interval;
-    res.guardInvariants();
-    return res;
-  }
-
-}
-classRegistry.ParticleBurst = ParticleBurst;
 class ParticlePool {
   static POS = 0;
   static VEL = 3;
@@ -34154,7 +34116,6 @@ class ParticleEmitterComponent extends Behavior {
   static SORT_BUCKETS = 256;
   emitting = true;
   rate = 0;
-  bursts = new ArrayList();
   duration = 1;
   looping = true;
   startDelay = 0;
@@ -34189,7 +34150,6 @@ class ParticleEmitterComponent extends Behavior {
   turbulenceFrequency = 1;
   sizeOverLifetime = ParticleCurve.ONE;
   colorOverLifetime = ParticleColorCurve.WHITE;
-  controller = null;
   collisionMode = ParticleCollisionMode.NONE;
   collisionProfile = CollisionVolumeDetectionProfile.create().withLayer(CollisionLayer.PARTICLE);
   collisionRadius = 0.02;
@@ -34329,12 +34289,6 @@ class ParticleEmitterComponent extends Behavior {
   setRate(rate) {
     Guard.notNegative(rate, "rate cannot be negative");
     this.rate = rate;
-    return this;
-  }
-
-  addBurst(burst) {
-    Guard.notNull(burst, "burst cannot be null");
-    this.bursts.add(burst);
     return this;
   }
 
@@ -34505,11 +34459,6 @@ class ParticleEmitterComponent extends Behavior {
   setColorOverLifetime(colorOverLifetime) {
     Guard.notNull(colorOverLifetime, "colorOverLifetime cannot be null");
     this.colorOverLifetime = colorOverLifetime;
-    return this;
-  }
-
-  setController(controller) {
-    this.controller = controller;
     return this;
   }
 
@@ -34698,13 +34647,6 @@ class ParticleEmitterComponent extends Behavior {
       let slice = cycleEnd?toEnd:remaining;
       let sliceEnd = cycleEnd?this.duration:this.cycleTime+slice;
       numByRate = numByRate+slice*this.rate;
-      for (let i = 0; i<this.bursts.size(); ++i) {
-        let burst = this.bursts.get(i);
-        let fires = burst.getNumFires(this.cycleTime, sliceEnd);
-        for (let j = 0; j<fires; ++j) {
-          num = num+this.random.nextInt(burst.getMinCount(), burst.getMaxCount()+1);
-        }
-      }
       remaining = remaining-slice;
       this.cycleTime = sliceEnd;
       if (cycleEnd) {
@@ -34845,9 +34787,6 @@ class ParticleEmitterComponent extends Behavior {
     data[o+ParticlePool.COLOR+1] = this.color1.g()+(this.color2.g()-this.color1.g())*ck;
     data[o+ParticlePool.COLOR+2] = this.color1.b()+(this.color2.b()-this.color1.b())*ck;
     data[o+ParticlePool.COLOR+3] = this.color1.a()+(this.color2.a()-this.color1.a())*ck;
-    if (this.controller!=null) {
-      this.controller.onSpawn(this.particleView.pointTo(idx));
-    }
     if (this.pool.getNumParticles()==1) {
       this.resetBounds();
     }
@@ -34944,9 +34883,6 @@ class ParticleEmitterComponent extends Behavior {
         data[o+ParticlePool.VEL+1] = vy;
         data[o+ParticlePool.VEL+2] = vz;
         data[o+ParticlePool.ROT] = data[o+ParticlePool.ROT]+data[o+ParticlePool.ROT_SPEED]*dt;
-      }
-      if (this.controller!=null) {
-        this.controller.onMove(this.particleView.pointTo(i), dt);
       }
     }
   }
@@ -35083,9 +35019,6 @@ class ParticleEmitterComponent extends Behavior {
     }
     else {
       throw new Error("unsupported collision mode: "+this.collisionMode);
-    }
-    if (this.controller!=null) {
-      this.controller.onCollision(this.particleView.pointTo(idx), nx, ny, nz);
     }
     return alive;
   }
@@ -41908,16 +41841,19 @@ class BoxMeshFactory {
 
 }
 classRegistry.BoxMeshFactory = BoxMeshFactory;
-class BasicApp03 extends TyracornApp {
+class BasicApp20 extends TyracornApp {
+  static NEAR = 0.1;
+  static FAR = 120;
   box = MeshId.of("box");
-  whiteBox = MeshId.of("white-box");
+  shadowBuffers = Dut.immutableList(ShadowBufferId.of("shadow1"), ShadowBufferId.of("shadow2"), ShadowBufferId.of("shadow3"));
+  cascadeEnds = Dut.immutableList(10, 35, BasicApp20.FAR);
   time = 0;
   constructor() {
     super();
   }
 
   getClass() {
-    return "BasicApp03";
+    return "BasicApp20";
   }
 
   move(drivers, dt) {
@@ -41926,45 +41862,72 @@ class BasicApp03 extends TyracornApp {
     let aspect = gDriver.getScreenViewport().getAspect();
     let fovy = aspect>=1?FMath.toRadians(60):FMath.toRadians(90);
     let m = 2*FMath.sin(this.time/3);
-    let cam = Camera.persp(fovy, aspect, 1.0, 50.0).lookAt(Vec3.create(m, 2, 7), Vec3.ZERO, Vec3.create(0, 1, 0));
-    let dirLight = Light.directional(LightColor.create(Rgb.gray(0.4), Rgb.gray(0.6), Rgb.gray(0.6)), Vec3.create(-0.3, -0.8, -0.4).normalize());
-    let pointLight = Light.pointQadratic(LightColor.create(Rgb.BLACK, Rgb.BLUE, Rgb.WHITE), Vec3.create(0, 0, 3.6), 4);
-    let spotLightColor = LightColor.create(Rgb.BLACK, Rgb.WHITE, Rgb.WHITE);
-    let spotLightCone = LightCone.create(FMath.PI/9, FMath.PI/6);
-    let spotLight1 = Light.spotQuadratic(spotLightColor, Vec3.create(0, 2, 0), Vec3.create(0.4+m, -1, 0.2).normalize(), 8, spotLightCone);
-    let spotLight2 = Light.spotQuadratic(spotLightColor, Vec3.create(0, 2, 0), Vec3.create(0.4, -1, 0.2+m/2).normalize(), 8, spotLightCone);
+    let cam = Camera.persp(fovy, aspect, BasicApp20.NEAR, BasicApp20.FAR).lookAt(Vec3.create(m, 3, 7), Vec3.create(0.0, 0.0, -4.0), Vec3.create(0, 1, 0));
+    let lightDir = Vec3.create(0.6, -1, -0.3).normalize();
+    let lightColor = LightColor.create(Rgb.gray(0.4), Rgb.gray(0.6), Rgb.gray(0.6));
+    let frustum = CameraFrustum.calculate(cam);
+    let lightCameras = new ArrayList();
+    let start = 0;
+    for (let i = 0; i<this.cascadeEnds.size(); ++i) {
+      let end = (this.cascadeEnds.get(i)-BasicApp20.NEAR)/(BasicApp20.FAR-BasicApp20.NEAR);
+      lightCameras.add(this.createLightCamera(frustum.slice(start, end), lightDir));
+      start = end;
+    }
+    let shadowMap = ShadowMap.create(ShadowMapPcfType.GAUSS_55, lightCameras, this.shadowBuffers);
+    let light = Light.directional(lightColor, lightDir, shadowMap);
+    for (let i = 0; i<this.shadowBuffers.size(); ++i) {
+      let smapRndr = gDriver.startRenderer("ShadowMapRenderer", ShadowMapEnvironment.fromLight(light, i));
+      smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, this.getGroundMat(), Material.BLACK);
+      for (let row = 0; row<25; ++row) {
+        for (let col = -4; col<=4; ++col) {
+          smapRndr.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, this.getBoxMat(row, col), Material.BLACK);
+        }
+      }
+      smapRndr.end();
+    }
     gDriver.clearBuffers(BufferId.COLOR, BufferId.DEPTH);
-    let objRenderer = gDriver.startRenderer("SceneRenderer", SceneEnvironment.createLights(cam, Dut.list(dirLight, pointLight, spotLight1, spotLight2)));
-    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, -1, 0).mul(Mat44.scale(20, 1, 20)), Material.WHITE_PLASTIC);
-    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(-3, 0, -3), Material.GOLD);
-    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, 0, -3), Material.SILVER);
-    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(3, 0, -3), Material.COPPER);
-    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(-3, 0, 0), Material.GOLD);
-    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, 0, 0), Material.SILVER);
-    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(3, 0, 0), Material.COPPER);
-    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(-3, 0, 3), Material.GOLD);
-    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(0, 0, 3), Material.SILVER);
-    objRenderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, Mat44.trans(3, 0, 3), Material.WHITE_PLASTIC);
-    objRenderer.end();
-    let crndr = gDriver.startRenderer("ColorRenderer", BasicEnvironment.create(cam));
-    crndr.render(this.whiteBox, Interpolation.ZERO, Mat44.trans(pointLight.getPos()).mul(Mat44.scale(0.05)));
-    crndr.render(this.whiteBox, Interpolation.ZERO, Mat44.trans(spotLight1.getPos()).mul(Mat44.scale(0.05)));
-    crndr.render(this.whiteBox, Interpolation.ZERO, Mat44.trans(spotLight2.getPos()).mul(Mat44.scale(0.05)));
-    crndr.end();
+    let objRnderer = gDriver.startRenderer("SceneRenderer", SceneEnvironment.createLights(cam, Dut.list(light)));
+    objRnderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, this.getGroundMat(), Material.WHITE_PLASTIC.withAmbient(Rgb.gray(0.3)));
+    for (let row = 0; row<25; ++row) {
+      for (let col = -4; col<=4; ++col) {
+        objRnderer.render(this.box, Interpolation.ZERO, ArmaturePose.EMPTY, this.getBoxMat(row, col), col%2==0?Material.SILVER:Material.COPPER);
+      }
+    }
+    objRnderer.end();
   }
 
   init(drivers, properties) {
     let assets = drivers.getDriver("AssetManager");
     assets.put(this.box, BoxMeshFactory.fabricBox());
-    assets.put(this.whiteBox, BoxMeshFactory.rgbBox(1, 1, 1));
+    for (let id of this.shadowBuffers) {
+      assets.put(id, ShadowBuffer.create(2048, 2048));
+    }
     return Collections.emptyList();
   }
 
   close(drivers) {
   }
 
+  getGroundMat() {
+    return Mat44.trans(0, -1, -50).mul(Mat44.scale(200, 1, 200));
+  }
+
+  getBoxMat(row, col) {
+    return Mat44.trans(col*3, 0, 3-row*4);
+  }
+
+  createLightCamera(frustum, lightDir) {
+    let center = frustum.getCenter();
+    let radius = FMath.max(center.dist(frustum.getNearUpLeft()), center.dist(frustum.getFarUpLeft()));
+    radius = FMath.max(radius, center.dist(frustum.getNearDownLeft()));
+    radius = FMath.max(radius, center.dist(frustum.getFarDownLeft()));
+    let size = radius*2.05;
+    let dist = radius+10;
+    return Camera.ortho(size, size, 0, dist+radius).lookAt(center.subScaled(lightDir, dist), center, Vec3.UP);
+  }
+
 }
-classRegistry.BasicApp03 = BasicApp03;
+classRegistry.BasicApp20 = BasicApp20;
 
 
 // -------------------------------------
@@ -42349,7 +42312,7 @@ async function main() {
     drivers = new DriverProvider();
     resizeCanvas();
     drivers.getDriver("GraphicsDriver").init();
-    tyracornApp = new BasicApp03();
+    tyracornApp = new BasicApp20();
 
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('mousemove', handleMouseMove);
